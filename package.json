@@ -11,7 +11,9 @@
     "test": "vitest run",
     "speech:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-speech-deps.ps1",
     "desktop:run": "npm run build && electron .",
-    "desktop:win": "npm run build && electron-builder --win portable"
+    "desktop:win": "npm run build && electron-builder --win portable",
+    "demo:audio": "node .demo/generate-audio.mjs",
+    "demo:video": "node .demo/generate-audio.mjs && node .demo/record-demo.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.2",

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   MousePointer2,
   Crosshair,
+  SlidersHorizontal,
 } from 'lucide-react'
 import type { ActionKind, HeadPointerConfig, SignalKind, SwitchProfile } from '../lib/types'
 import { signalLabels, actionLabels, signalNotes } from '../lib/vision'
@@ -32,6 +33,7 @@ interface StudioPageProps {
   cursorUi: { nx: number; ny: number; dwellProgress: number }
   training: any
   onToggleProfile: (id: string) => void
+  onUpdateProfile: (id: string, patch: Partial<SwitchProfile>) => void
   onDeleteProfile: (id: string) => void
   onTogglePause: () => void
   onRequestCamera: () => Promise<boolean>
@@ -91,6 +93,7 @@ export function StudioPage({
   cursorUi,
   training,
   onToggleProfile,
+  onUpdateProfile,
   onDeleteProfile,
   onTogglePause,
   onRequestCamera,
@@ -101,6 +104,7 @@ export function StudioPage({
   onEnableDemoMode,
 }: StudioPageProps) {
   const [showTrainer, setShowTrainer] = useState(false)
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
   const [verifyTriggers, setVerifyTriggers] = useState(0)
   const verifyDetectorRef = useRef<SwitchDetector | null>(null)
   const trainerSectionRef = useRef<HTMLElement>(null)
@@ -121,11 +125,13 @@ export function StudioPage({
 
   useEffect(() => {
     if (training.step !== 'verify' || !verifyDetectorRef.current) return
-    const res = verifyDetectorRef.current.update(verifyScore)
+    // Finger-snap verification runs on mic transients, not camera features.
+    const score = training.signalKind === 'finger-snap' ? training.liveDeparture : verifyScore
+    const res = verifyDetectorRef.current.update(score)
     if (res.triggered) {
       setVerifyTriggers((c) => c + 1)
     }
-  }, [verifyScore, training.step])
+  }, [verifyScore, training.step, training.signalKind, training.liveDeparture])
 
   async function handleStartCalibrationClick() {
     if (training.signalKind !== 'finger-snap' && cameraState !== 'ready') {
@@ -282,7 +288,7 @@ export function StudioPage({
                   onClick={onTogglePause}
                   title="Resume gestures & head cursor (Alt + P)"
                 >
-                  <span>Paused — Resume</span>
+                  <span>Resume gestures</span>
                 </button>
               )}
               {cameraState !== 'ready' && (
@@ -361,6 +367,17 @@ export function StudioPage({
                         </span>
                         <button
                           type="button"
+                          className={`btn-test-pulse ${editingProfileId === p.id ? 'is-active' : ''}`}
+                          onClick={() => setEditingProfileId((curr) => (curr === p.id ? null : p.id))}
+                          aria-expanded={editingProfileId === p.id}
+                          aria-label={`Adjust ${p.name}`}
+                          title="Adjust threshold, hold time, cooldown, or action"
+                        >
+                          <SlidersHorizontal size={10} />
+                          <span>Adjust</span>
+                        </button>
+                        <button
+                          type="button"
                           className="btn-test-pulse"
                           onClick={() => onTriggerProfileAction(p)}
                           title={`Run ${actionLabels[p.action] ?? p.action} now`}
@@ -370,6 +387,147 @@ export function StudioPage({
                         </button>
                       </div>
                     </div>
+
+                    {editingProfileId === p.id && (
+                      <div className="meter-adjust-panel">
+                        <div className="meter-adjust-row">
+                          <label className="meter-adjust-label" htmlFor={`edit-name-${p.id}`}>
+                            Name
+                          </label>
+                          <input
+                            id={`edit-name-${p.id}`}
+                            type="text"
+                            className="meter-adjust-input"
+                            value={p.name}
+                            maxLength={48}
+                            onChange={(e) => onUpdateProfile(p.id, { name: e.target.value })}
+                          />
+                        </div>
+
+                        <div className="meter-adjust-row">
+                          <label className="meter-adjust-label" htmlFor={`edit-action-${p.id}`}>
+                            Action
+                          </label>
+                          <select
+                            id={`edit-action-${p.id}`}
+                            className="meter-adjust-select"
+                            value={p.action}
+                            onChange={(e) => onUpdateProfile(p.id, { action: e.target.value as ActionKind })}
+                          >
+                            {AVAILABLE_ACTIONS.map((act) => (
+                              <option key={act} value={act}>
+                                {actionLabels[act] ?? act}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {p.action === 'key' && (
+                          <div className="meter-adjust-row">
+                            <label className="meter-adjust-label" htmlFor={`edit-key-${p.id}`}>
+                              Key
+                            </label>
+                            <input
+                              id={`edit-key-${p.id}`}
+                              type="text"
+                              className="meter-adjust-input"
+                              value={p.key || 'Enter'}
+                              maxLength={24}
+                              onChange={(e) => onUpdateProfile(p.id, { key: e.target.value })}
+                            />
+                          </div>
+                        )}
+
+                        {p.action === 'launch-app' && (
+                          <div className="meter-adjust-row">
+                            <label className="meter-adjust-label" htmlFor={`edit-app-${p.id}`}>
+                              App
+                            </label>
+                            <select
+                              id={`edit-app-${p.id}`}
+                              className="meter-adjust-select"
+                              value={p.targetAppId || DEFAULT_APPS[0]?.id || 'microsoft-edge'}
+                              onChange={(e) => onUpdateProfile(p.id, { targetAppId: e.target.value })}
+                            >
+                              {DEFAULT_APPS.map((app) => (
+                                <option key={app.id} value={app.id}>
+                                  {app.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <label className="mini-slider">
+                          <div className="mini-slider-row">
+                            <span>Gate sensitivity</span>
+                            <span className="tabular-nums font-mono">{Math.round(p.sensitivity * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0.20"
+                            max="0.90"
+                            step="0.02"
+                            value={p.sensitivity}
+                            onChange={(e) => onUpdateProfile(p.id, { sensitivity: parseFloat(e.target.value) })}
+                            className="range-input"
+                          />
+                        </label>
+
+                        <label className="mini-slider">
+                          <div className="mini-slider-row">
+                            <span>Hold duration</span>
+                            <span className="tabular-nums font-mono">{p.holdMs} ms</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="60"
+                            max="900"
+                            step="20"
+                            value={p.holdMs}
+                            onChange={(e) => onUpdateProfile(p.id, { holdMs: parseInt(e.target.value, 10) })}
+                            className="range-input"
+                          />
+                        </label>
+
+                        <label className="mini-slider">
+                          <div className="mini-slider-row">
+                            <span>Cooldown</span>
+                            <span className="tabular-nums font-mono">{p.cooldownMs} ms</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="200"
+                            max="2000"
+                            step="50"
+                            value={p.cooldownMs}
+                            onChange={(e) => onUpdateProfile(p.id, { cooldownMs: parseInt(e.target.value, 10) })}
+                            className="range-input"
+                          />
+                        </label>
+
+                        <div className="meter-adjust-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => {
+                              setEditingProfileId(null)
+                              onDeleteProfile(p.id)
+                            }}
+                          >
+                            <Trash2 size={12} />
+                            <span>Delete</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary"
+                            onClick={() => setEditingProfileId(null)}
+                          >
+                            <span>Done</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )
               })
@@ -596,7 +754,7 @@ export function StudioPage({
                   <div>
                     <h4 className="step-title">Test & Verify Trigger Before Saving</h4>
                     <p className="input-hint">
-                      Perform your <strong>{signalLabels[training.signalKind as SignalKind]}</strong> now — watch the live meter cross the gate and confirm triggers below.
+                      Perform your <strong>{signalLabels[training.signalKind as SignalKind]}</strong> now. Watch the live meter cross the gate and confirm triggers below.
                     </p>
                   </div>
                   <div className={`verify-counter-pill ${verifyTriggers > 0 ? 'is-verified' : ''}`}>

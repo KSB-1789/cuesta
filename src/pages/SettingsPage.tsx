@@ -309,7 +309,7 @@ export function SettingsPage({
             >
               <option value="whisper">Whisper Neural (Offline • High Accuracy • Ctrl+Win)</option>
               <option value="windows-voice-typing">Windows Voice Typing (Win+H)</option>
-              <option value="browser-speech">Browser Web Speech (Chrome / Edge)</option>
+              {!desktopAvailable() && <option value="browser-speech">Browser Web Speech (Chrome / Edge)</option>}
             </select>
 
             {desktopAvailable() ? (
@@ -536,7 +536,10 @@ export function SettingsPage({
                   className="visually-hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0]
-                    if (file) onImportProfiles(file)
+                    if (file) {
+                      void onImportProfiles(file)
+                      e.target.value = ''
+                    }
                   }}
                 />
               </label>

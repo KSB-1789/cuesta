@@ -76,7 +76,7 @@
   position: absolute;
   top: 8px;
   left: 8px;
-  background: rgba(10, 10, 10, 0.72);
+  background: var(--bg-canvas-glass);
   backdrop-filter: blur(8px);
   padding: 3px 8px;
   border-radius: var(--radius-pill);
@@ -95,7 +95,7 @@
   right: 8px;
   width: 64px;
   height: 40px;
-  background: rgba(10, 10, 10, 0.78);
+  background: var(--bg-canvas-glass);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   pointer-events: none;
@@ -185,7 +185,7 @@
 }
 .meter-card-triggered {
   border-color: var(--signal-emerald);
-  background: rgba(52, 211, 153, 0.06);
+  background: var(--signal-emerald-wash);
 }
 .meter-card-disabled { opacity: 0.48; }
 .meter-card-header {
@@ -223,7 +223,7 @@
 
 .meter-bar-track {
   height: 6px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-soft);
   border-radius: var(--radius-pill);
   position: relative;
   overflow: hidden;
@@ -232,16 +232,13 @@
   height: 100%;
   background: var(--signal-emerald);
   border-radius: var(--radius-pill);
-  transition-property: width;
-  transition-duration: 50ms;
-  transition-timing-function: linear;
 }
 .meter-threshold-marker {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--text-strong);
   z-index: 2;
 }
 .meter-card-footer {
@@ -265,6 +262,57 @@
   cursor: pointer;
 }
 .btn-test-pulse:hover { color: var(--color-primary); border-color: var(--border-active); }
+.btn-test-pulse:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn-test-pulse.is-active {
+  color: var(--signal-emerald);
+  border-color: var(--signal-emerald-border);
+  background: var(--signal-emerald-dim);
+}
+
+.meter-adjust-panel {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.meter-adjust-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.meter-adjust-label {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+.meter-adjust-input,
+.meter-adjust-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: var(--font-sans);
+  color: var(--color-primary);
+  background: var(--bg-field);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+}
+.meter-adjust-input:focus-visible,
+.meter-adjust-select:focus-visible {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: var(--focus-ring);
+}
+.meter-adjust-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
 
 .empty-state-box {
   grid-column: 1 / -1;
@@ -367,9 +415,6 @@
 .baseline-progress-bar {
   height: 100%;
   background: var(--signal-emerald);
-  transition-property: width;
-  transition-duration: 60ms;
-  transition-timing-function: linear;
 }
 .departure-meter-box {
   width: 100%;
@@ -471,7 +516,7 @@
 .live-meter-track {
   position: relative;
   height: 8px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-soft);
   border-radius: var(--radius-pill);
   overflow: visible;
 }
@@ -479,9 +524,6 @@
   height: 100%;
   background: var(--signal-emerald);
   border-radius: var(--radius-pill);
-  transition-property: width;
-  transition-duration: 45ms;
-  transition-timing-function: linear;
 }
 .live-meter-threshold-pin {
   position: absolute;

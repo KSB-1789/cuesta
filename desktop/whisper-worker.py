@@ -25,9 +25,14 @@ LANGUAGE = os.environ.get("CUESTA_WHISPER_LANGUAGE", "en") or None
 
 SAMPLE_RATE = 16000
 BLOCK_SIZE = 1600        # 100ms blocks
-SILENCE_PAUSE_CHUNKS = 6 # ~600ms of silence ends an utterance
+SILENCE_PAUSE_CHUNKS = 8 # ~800ms of silence ends an utterance
 MIN_SPEECH_CHUNKS = 3    # at least 300ms of audio
 MAX_PHRASE_CHUNKS = 180  # hard cap ~18s before segmenting
+
+# Whisper gets markedly less accurate on very quiet input, so each utterance is
+# normalized toward this peak before inference.
+TARGET_PEAK = 0.85
+MAX_GAIN = 8.0
 
 # Baseline energy gates; raised automatically by the measured noise floor.
 BASE_RMS_THRESH = 0.004
@@ -238,26 +243,40 @@ class WhisperHost:
         return rms >= self.rms_threshold or peak >= self.peak_threshold
 
     def _transcribe_audio(self, audio_data: np.ndarray):
-        if len(audio_data) < (SAMPLE_RATE * 0.25):
+        if len(audio_data) < int(SAMPLE_RATE * 0.2):
             return
 
-        peak = float(np.max(np.abs(audio_data)))
-        rms = float(np.sqrt(np.mean(audio_data ** 2)))
-        if peak < 0.01 and rms < 0.003:
+        audio = np.asarray(audio_data, dtype=np.float32)
+        peak = float(np.max(np.abs(audio)))
+        rms = float(np.sqrt(np.mean(audio ** 2)))
+        if peak < 0.006 or rms < 0.0015:
             return  # ambient noise floor
+
+        # Normalize quiet microphones so the model hears a healthy signal level.
+        if peak > 0:
+            audio = audio * min(MAX_GAIN, TARGET_PEAK / peak)
+        audio = np.clip(audio, -1.0, 1.0)
+
+        # Whisper is trained on comfortably padded audio; silence at the edges
+        # keeps the first and last words from being clipped.
+        pad_head = np.zeros(int(SAMPLE_RATE * 0.20), dtype=np.float32)
+        pad_tail = np.zeros(int(SAMPLE_RATE * 0.12), dtype=np.float32)
+        audio = np.concatenate([pad_head, audio, pad_tail])
 
         try:
             segments, _info = self.model.transcribe(
-                audio_data,
+                audio,
                 language=LANGUAGE,
-                beam_size=3,
-                best_of=3,
+                beam_size=5,
+                best_of=5,
+                temperature=0.0,
                 vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=250, speech_pad_ms=180),
+                vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=300),
                 condition_on_previous_text=False,
-                no_speech_threshold=0.55,
+                no_speech_threshold=0.6,
+                compression_ratio_threshold=2.4,
                 log_prob_threshold=-1.0,
-                without_timings=True,
+                without_timestamps=True,
             )
             raw_text = " ".join(seg.text for seg in segments)
             cleaned = clean_transcript(raw_text)
@@ -280,17 +299,27 @@ class WhisperHost:
         silence_count = 0
         last_level_time = time.time()
 
-        while not self.stop_event.is_set():
-            try:
-                chunk = self.audio_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
+        while True:
+            stopping = self.stop_event.is_set()
+            if stopping:
+                # Drain whatever the microphone delivered before STOP so the last
+                # words of an utterance are never dropped on key release.
+                try:
+                    chunk = self.audio_queue.get_nowait()
+                except queue.Empty:
+                    break
+            else:
+                try:
+                    chunk = self.audio_queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
 
             now = time.time()
             if now - last_level_time >= 0.08:
                 last_level_time = now
                 rms = float(np.sqrt(np.mean(chunk ** 2)))
-                level = int(min(100, max(0, rms * 500)))
+                # Square-root curve so quiet speech still moves the live meter.
+                level = int(min(100, max(0, (rms ** 0.5) * 420)))
                 emit(f"LEVEL:{level}")
 
             has_speech = self._is_speech_chunk(chunk)
@@ -304,7 +333,9 @@ class WhisperHost:
                     silence_count = 0
                 else:
                     pre_roll.append(chunk)
-                    if len(pre_roll) > 2:
+                    # Keep ~400ms so the first phoneme of an utterance is never
+                    # clipped by the energy gate.
+                    if len(pre_roll) > 4:
                         pre_roll.pop(0)
 
             elif state == "SPEAKING":

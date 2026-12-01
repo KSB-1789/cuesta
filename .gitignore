@@ -45,9 +45,16 @@ Thumbs.db
 coverage/
 scratch/
 
+# Generated demo artifacts
+.demo/audio/
+.demo/frames/
+.demo/narration.wav
+.demo/timing.json
+
 # Agent tooling harness and local machine state
 .agents/
 .freebuff/
+.hallmark/
 
 # Project documentation is always tracked (including agent guidelines)
 !CLAUDE.md

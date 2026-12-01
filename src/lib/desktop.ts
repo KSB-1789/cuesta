@@ -83,6 +83,7 @@ declare global {
       moveCursor: (x: number, y: number) => void
       cursorClick: (kind?: 'click' | 'double-click' | 'right-click') => Promise<{ ok: boolean }>
       onShortcut: (callback: (payload: { chord: string }) => void) => (() => void) | void
+      onDictationHold: (callback: (payload: { held: boolean }) => void) => (() => void) | void
     }
   }
 }

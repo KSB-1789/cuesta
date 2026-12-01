@@ -26,6 +26,7 @@ export function useSwitchTraining({
   const [calibrationProgress, setCalibrationProgress] = useState(0)
   const [repetitions, setRepetitions] = useState(0)
   const repetitionsRef = useRef(0)
+  const calibrationTimerRef = useRef<number | null>(null)
   const [repetitionVectors, setRepetitionVectors] = useState<number[][]>([])
   const [sensitivity, setSensitivity] = useState(SIGNAL_DEFAULTS.eyebrow.sensitivity)
   const [holdMs, setHoldMs] = useState(SIGNAL_DEFAULTS.eyebrow.holdMs)
@@ -126,6 +127,10 @@ export function useSwitchTraining({
   }
 
   function startCalibration() {
+    if (calibrationTimerRef.current !== null) {
+      window.clearInterval(calibrationTimerRef.current)
+      calibrationTimerRef.current = null
+    }
     setStep('baseline')
     setCalibrationProgress(0)
     setRepetitions(0)
@@ -137,7 +142,7 @@ export function useSwitchTraining({
     baselineSamplesRef.current = []
     const started = Date.now()
 
-    const timer = window.setInterval(() => {
+    calibrationTimerRef.current = window.setInterval(() => {
       const progress = Math.min(1, (Date.now() - started) / 2600)
       setCalibrationProgress(progress)
 
@@ -146,7 +151,10 @@ export function useSwitchTraining({
       }
 
       if (progress >= 1) {
-        window.clearInterval(timer)
+        if (calibrationTimerRef.current !== null) {
+          window.clearInterval(calibrationTimerRef.current)
+          calibrationTimerRef.current = null
+        }
         if (sensorMode === 'camera' && baselineSamplesRef.current.length >= 3) {
           const mean = averageVectors(baselineSamplesRef.current)
           const std = mean.map((val, idx) =>
@@ -187,6 +195,13 @@ export function useSwitchTraining({
   }
   recordRepetitionRef.current = recordRepetition
 
+  useEffect(
+    () => () => {
+      if (calibrationTimerRef.current !== null) window.clearInterval(calibrationTimerRef.current)
+    },
+    []
+  )
+
   function saveSwitch() {
     const label = signalName.trim() || signalLabels[signalKind]
     const fallbackVector = simulatedFeatureFrame(0.7, SIGNAL_FEATURE_INDICES[signalKind] || [2, 3])
@@ -218,6 +233,10 @@ export function useSwitchTraining({
   }
 
   function resetTraining() {
+    if (calibrationTimerRef.current !== null) {
+      window.clearInterval(calibrationTimerRef.current)
+      calibrationTimerRef.current = null
+    }
     setStep('setup')
     setRepetitions(0)
     repetitionsRef.current = 0

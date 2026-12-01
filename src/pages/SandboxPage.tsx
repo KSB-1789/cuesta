@@ -30,6 +30,7 @@ interface SandboxPageProps {
   dictationState: { state: string; text: string }
   pointerEnabled: boolean
   voiceMode: VoiceMode
+  scanIntervalMs: number
   onToggleVoiceMode: (mode?: VoiceMode) => void
   onTogglePointer: () => void
   onNotice: (msg: string) => void
@@ -40,6 +41,7 @@ export function SandboxPage({
   dictationState,
   pointerEnabled,
   voiceMode,
+  scanIntervalMs,
   onToggleVoiceMode,
   onTogglePointer,
   onNotice,
@@ -49,10 +51,21 @@ export function SandboxPage({
   scanIndexRef.current = scanIndex
 
   const [scanActive, setScanActive] = useState(true)
+
+  useEffect(() => {
+    if (!scanActive) return
+    const timer = window.setInterval(
+      () => setScanIndex((curr) => (curr + 1) % SCAN_ITEMS.length),
+      scanIntervalMs
+    )
+    return () => window.clearInterval(timer)
+  }, [scanActive, scanIntervalMs])
+
   const [actionLogs, setActionLogs] = useState<ActionLogEntry[]>([])
   const [scratchpadText, setScratchpadText] = useState('')
   const [selectedDemoItem, setSelectedDemoItem] = useState<string | null>(null)
   const [confirmCount, setConfirmCount] = useState(0)
+  const confirmCountRef = useRef(0)
   const [briefingState, setBriefingState] = useState('Idle')
   const [uiTargets, setUiTargets] = useState<UiElementSummary[]>([])
   const [scanningUi, setScanningUi] = useState(false)
@@ -71,11 +84,10 @@ export function SandboxPage({
       } catch {}
       onNotice('Arena Target 1 triggered: Spoken confirmation.')
     } else if (itemId === 'btn-approve') {
-      setConfirmCount((c) => {
-        const next = c + 1
-        onNotice(`Arena Target 2 clicked (${next}x confirmed).`)
-        return next
-      })
+      const next = confirmCountRef.current + 1
+      confirmCountRef.current = next
+      setConfirmCount(next)
+      onNotice(`Arena Target 2 clicked (${next}x confirmed).`)
     } else if (itemId === 'btn-next-tab') {
       const next = (scanIndexRef.current + 1) % SCAN_ITEMS.length
       setScanIndex(next)
@@ -98,8 +110,11 @@ export function SandboxPage({
       setActionLogs((curr) => [entry, ...curr.slice(0, 19)])
 
       if (e.detail.action === 'select') {
-        const item = SCAN_ITEMS[scanIndexRef.current]
-        if (item) activateTarget(item.id, item.label)
+        // App.tsx already clicked the focused DOM card; activating again would double-fire.
+        if (!(e.detail as { domHandled?: boolean }).domHandled) {
+          const item = SCAN_ITEMS[scanIndexRef.current]
+          if (item) activateTarget(item.id, item.label)
+        }
       } else if (e.detail.action === 'next') {
         setScanIndex((curr) => (curr + 1) % SCAN_ITEMS.length)
       } else if (e.detail.action === 'previous') {

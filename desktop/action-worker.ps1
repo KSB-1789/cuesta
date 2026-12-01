@@ -38,6 +38,33 @@ public class Win32Input {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    // Window the user was typing in when the dictation chord went down.
+    private static IntPtr captureTarget = IntPtr.Zero;
+
+    public static void CaptureTarget(uint excludePid) {
+        try {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return;
+            uint pid = 0;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == excludePid) return;
+            captureTarget = hwnd;
+        } catch {}
+    }
+
+    public static void RefocusTarget() {
+        try {
+            if (captureTarget == IntPtr.Zero || !IsWindow(captureTarget)) return;
+            SetForegroundWindow(captureTarget);
+        } catch {}
+    }
+
     public static string GetForegroundInfo() {
         try {
             IntPtr hwnd = GetForegroundWindow();
@@ -262,6 +289,14 @@ while ($true) {
             "^FOREGROUND_INFO$" {
                 $info = [Win32Input]::GetForegroundInfo()
                 Emit-B64 "FOREGROUND_INFO_B64:" $info
+            }
+            "^CAPTURE_TARGET:(\d+)$" {
+                [Win32Input]::CaptureTarget([uint32]$Matches[1])
+                [Console]::Out.WriteLine("OK CAPTURE_TARGET")
+            }
+            "^REFOCUS_TARGET$" {
+                [Win32Input]::RefocusTarget()
+                [Console]::Out.WriteLine("OK REFOCUS_TARGET")
             }
             "^UI_LIST$" {
                 $json = [Win32Input]::ListForegroundElements()

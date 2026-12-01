@@ -1,4 +1,14 @@
 @import './styles/tokens.css';
 @import './styles/shell.css';
 @import './styles/studio.css';
+@import './styles/dictation-overlay.css';
 @import './styles/views.css';
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

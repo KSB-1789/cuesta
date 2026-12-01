@@ -18,9 +18,56 @@ type DictationCallback = (payload: DictationPayload) => void
 type VoiceActionHandler = (action: ActionKind) => void
 type VoiceModeHandler = (mode: VoiceMode) => void
 
+// Controls that hold text. Ranges, checkboxes and buttons must never be treated
+// as insertion targets, or a focused slider would swallow a whole dictation.
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'file',
+  'color',
+  'image',
+  'hidden',
+])
+
+function isTextControl(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+  if (!el) return false
+  if (typeof HTMLTextAreaElement !== 'undefined' && el instanceof HTMLTextAreaElement) return true
+  if (typeof HTMLInputElement !== 'undefined' && el instanceof HTMLInputElement) {
+    const type = String((el as HTMLInputElement).type || 'text').toLowerCase()
+    return !NON_TEXT_INPUT_TYPES.has(type)
+  }
+  return false
+}
+
+/**
+ * Write text into an input/textarea through the prototype setter.
+ * React tracks the value on the element instance, so assigning `el.value`
+ * directly makes React drop the change and re-render the old state. Calling the
+ * native setter keeps the tracker stale, so the dispatched `input` event is
+ * accepted and controlled components (and any framework with the same guard)
+ * actually receive the dictated text.
+ */
+function writeTextValue(el: HTMLInputElement | HTMLTextAreaElement, nextValue: string): void {
+  const proto =
+    typeof HTMLTextAreaElement !== 'undefined' && el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value')
+  if (descriptor?.set) {
+    descriptor.set.call(el, nextValue)
+  } else {
+    ;(el as any).value = nextValue
+  }
+}
+
 export class DictationService {
   private recognition: any = null
   private isListening = false
+  private togglePending = false
   private audioContext: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private micStream: MediaStream | null = null
@@ -37,6 +84,10 @@ export class DictationService {
   private engine = 'whisper'
   private lastState: DictationState = 'off'
   private lastFinal = { text: '', at: 0 }
+  private holdToTalk = false
+  private holdPendingFlush = false
+  private holdTranscript = ''
+  private holdFlushTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor() {
     this.initRecognition()
@@ -189,12 +240,18 @@ export class DictationService {
   }
 
   public async toggle(): Promise<{ ok: boolean; state: DictationState }> {
+    if (this.togglePending) return { ok: true, state: this.lastState }
     if (this.isListening) {
       this.stop()
       return { ok: true, state: 'off' }
     }
-    const res = await this.start()
-    return { ok: res, state: res ? 'listening' : 'error' }
+    this.togglePending = true
+    try {
+      const res = await this.start()
+      return { ok: res, state: res ? 'listening' : 'error' }
+    } finally {
+      this.togglePending = false
+    }
   }
 
   public syncDesktopStatus(payload: DesktopDictationEvent, handleRawText = true) {
@@ -238,6 +295,12 @@ export class DictationService {
       isFinal: payload.isFinal,
       volume: payload.volume ?? this.currentVolume,
     })
+
+    // When the desktop speech worker finishes flushing on Ctrl+Win release, it emits STATUS:off
+    // right after any final FINAL_B64 transcript. Flush the accumulated text now.
+    if (payload.state === 'off' && this.holdPendingFlush) {
+      void this.flushHoldTranscript()
+    }
   }
 
   public async start(): Promise<boolean> {
@@ -275,6 +338,10 @@ export class DictationService {
       return true
     } catch {
       this.isListening = false
+      this.notify({
+        state: 'error',
+        text: 'Microphone or speech engine could not start. Check browser permissions.',
+      })
       return false
     }
   }
@@ -296,6 +363,92 @@ export class DictationService {
 
   public handleEngineStatus(status: { engine?: string }): void {
     if (status?.engine) this.engine = status.engine
+  }
+
+  /**
+   * Hold-to-talk: called when Ctrl+Win is pressed down.
+   * On desktop, main.cjs already starts speechHost.startHoldToTalk() — do NOT call toggleDictation() here.
+   */
+  public startHoldToTalk(): void {
+    if (this.holdFlushTimer) {
+      clearTimeout(this.holdFlushTimer)
+      this.holdFlushTimer = null
+    }
+    this.holdToTalk = true
+    this.holdPendingFlush = false
+    this.holdTranscript = ''
+    this.isListening = true
+
+    if (!desktopAvailable() || this.provider === 'browser-speech') {
+      void this.start()
+    }
+    this.notify({ state: 'listening', text: 'Hold to talk… speak now.', isFinal: false, volume: 0 })
+  }
+
+  /**
+   * Hold-to-talk: called when Ctrl+Win is released.
+   * On desktop, main.cjs already sent STOP to the speech worker; wait for the worker to flush
+   * any buffered audio (FINAL_B64 -> STATUS:off) before pasting/copying the accumulated transcript.
+   */
+  public stopHoldToTalk(): void {
+    if (!this.holdToTalk) return
+    this.holdToTalk = false
+    this.holdPendingFlush = true
+
+    if (!desktopAvailable() || this.provider === 'browser-speech') {
+      try {
+        this.recognition?.stop()
+      } catch {}
+      this.stopAudioAnalysis()
+      this.isListening = false
+      void this.flushHoldTranscript()
+      return
+    }
+
+    this.notify({
+      state: 'transcribing',
+      text: this.holdTranscript || 'Transcribing…',
+      isInterim: true,
+      volume: 0,
+    })
+
+    // Safety fallback in case STATUS:off never arrives. Whisper transcribes the
+    // whole held buffer after release, which routinely needs several seconds on
+    // CPU, so this must stay well above the normal round trip.
+    if (this.holdFlushTimer) clearTimeout(this.holdFlushTimer)
+    this.holdFlushTimer = setTimeout(() => {
+      if (this.holdPendingFlush) {
+        void this.flushHoldTranscript()
+      }
+    }, 12000)
+  }
+
+  private async flushHoldTranscript(): Promise<void> {
+    if (this.holdFlushTimer) {
+      clearTimeout(this.holdFlushTimer)
+      this.holdFlushTimer = null
+    }
+    this.holdPendingFlush = false
+    const raw = this.holdTranscript.trim()
+    this.holdTranscript = ''
+    this.isListening = false
+
+    if (!raw) {
+      this.notify({ state: 'off', text: '' })
+      return
+    }
+
+    try {
+      const refined = await refineTranscriptWithAi(raw, this.aiConfig)
+      this.insertPlainText(refined || formatDictatedTranscript(raw), true)
+    } catch {
+      this.insertPlainText(formatDictatedTranscript(raw), true)
+    }
+  }
+
+  /** Whether hold-to-talk mode is currently active */
+  public isHoldToTalkActive(): boolean {
+    return this.holdToTalk || this.holdPendingFlush
   }
 
   private executeIntent(intent: ParsedIntent, rawPhrase: string): void {
@@ -396,6 +549,24 @@ export class DictationService {
     const trimmed = text.trim()
     if (!trimmed) return
 
+    // During hold-to-talk (including while waiting for the final audio flush after key-up),
+    // accumulate dictation text without pasting yet.
+    // Commands are still processed immediately so "switch to control mode" works.
+    if ((this.holdToTalk || this.holdPendingFlush) && !forceCommandCheck) {
+      const effectiveMode: VoiceMode = this.voiceMode
+      if (effectiveMode === 'dictation') {
+        this.holdTranscript += (this.holdTranscript ? ' ' : '') + trimmed
+        this.notify({
+          state: this.holdToTalk ? 'listening' : 'transcribing',
+          text: this.holdTranscript,
+          isInterim: true,
+          isFinal: false,
+          volume: this.currentVolume,
+        })
+        return
+      }
+    }
+
     const effectiveMode: VoiceMode = forceCommandCheck ? 'control' : this.voiceMode
     try {
       const customApps = loadCustomApps()
@@ -467,10 +638,13 @@ export class DictationService {
   private insertPlainText(trimmed: string, allowExternalPaste: boolean): void {
     if (!trimmed) return
     const active = typeof document !== 'undefined' ? document.activeElement : null
-    const isTextInput =
-      active &&
-      ((typeof HTMLInputElement !== 'undefined' && active instanceof HTMLInputElement) ||
-        (typeof HTMLTextAreaElement !== 'undefined' && active instanceof HTMLTextAreaElement))
+    // Only edit an in-app field when this window really owns the keyboard focus.
+    // Otherwise the text belongs to whatever app the user was actually typing in.
+    const windowFocused =
+      typeof document === 'undefined' || typeof document.hasFocus !== 'function'
+        ? true
+        : document.hasFocus()
+    const isTextInput = windowFocused && isTextControl(active)
 
     if (isTextInput && active) {
       const val = String((active as any).value ?? '')
@@ -485,7 +659,7 @@ export class DictationService {
       // Never glue words together, and never add a space before punctuation or a new line.
       const needsSpace = start > 0 && !/\s$/.test(before) && !/^[\s.,!?;:]/.test(trimmed)
       const insert = needsSpace ? ` ${trimmed}` : trimmed
-      ;(active as any).value = before + insert + val.slice(end)
+      writeTextValue(active as HTMLInputElement | HTMLTextAreaElement, before + insert + val.slice(end))
       try {
         ;(active as any).selectionStart = (active as any).selectionEnd = start + insert.length
       } catch {}
@@ -496,6 +670,13 @@ export class DictationService {
       const payload = /[\s\n]$/.test(trimmed) ? trimmed : `${trimmed} `
       void window.cuestaDesktop.pasteExternalText(payload)
       this.notify({ state: this.isListening ? 'listening' : 'done', text: `Typed: ${trimmed}`, isFinal: true })
+    } else if (!isTextInput && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      const payload = /[\s\n]$/.test(trimmed) ? trimmed : `${trimmed} `
+      void navigator.clipboard.writeText(payload).then(() => {
+        this.notify({ state: this.isListening ? 'listening' : 'done', text: 'Copied to clipboard (no focused text field).', isFinal: true })
+      }).catch(() => {
+        this.notify({ state: this.isListening ? 'listening' : 'done', text: trimmed, isFinal: true })
+      })
     }
 
     if (typeof window !== 'undefined') {

@@ -9,7 +9,16 @@ const DEFAULT_WHISPER_LANGUAGE = process.env.CUESTA_WHISPER_LANGUAGE || 'en'
  * the automatic fallback. Exposes status so the renderer can explain what is
  * actually running instead of guessing.
  */
-function createSpeechHost({ isWindows, powershell, getWorkerPath, broadcast, log, sendToWorker }) {
+function createSpeechHost({ isWindows, powershell, getWorkerPath, broadcast, log, sendToWorker, onDictationStatus }) {
+  // Every dictation event goes through here so the host can also drive the
+  // floating overlay, not just the renderer windows.
+  function pushDictation(payload) {
+    broadcast('cuesta:dictation:status', payload)
+    if (onDictationStatus) {
+      try { onDictationStatus(payload) } catch {}
+    }
+  }
+
   let speechWorkerProcess = null
   let currentSpeechEngine = null
   let isSpeechListening = false
@@ -77,7 +86,7 @@ function spawnPythonWorker(args, onSpawned, onFailed) {
 function fallbackToWindowsSpeech(reason) {
   if (speechFallbackAttempted) {
     setSpeechStatus({ state: 'error', detail: reason })
-    broadcast('cuesta:dictation:status', { state: 'error', text: reason })
+    pushDictation({ state: 'error', text: reason })
     return
   }
   speechFallbackAttempted = true
@@ -159,29 +168,29 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
           speechReady = true
           isSpeechListening = true
           setSpeechStatus({ state: 'listening' })
-          broadcast('cuesta:dictation:status', { state: 'listening', text: 'Listening… speak now.' })
+          pushDictation({ state: 'listening', text: 'Listening… speak now.' })
           continue
         }
         if (line === 'STATUS:off') {
           isSpeechListening = false
           setSpeechStatus({ state: speechReady ? 'ready' : 'idle' })
-          broadcast('cuesta:dictation:status', { state: 'off', text: '' })
+          pushDictation({ state: 'off', text: '' })
           continue
         }
         if (line.startsWith('LEVEL:')) {
           const level = parseInt(line.slice(6), 10) || 0
-          broadcast('cuesta:dictation:status', { state: 'listening', text: '', volume: level, isVolumeOnly: true })
+          pushDictation({ state: 'listening', text: '', volume: level, isVolumeOnly: true })
           continue
         }
         if (line.startsWith('INTERIM_B64:')) {
           const spoken = Buffer.from(line.slice(12), 'base64').toString('utf8')
-          broadcast('cuesta:dictation:status', { state: 'listening', text: spoken, isInterim: true })
+          pushDictation({ state: 'listening', text: spoken, isInterim: true })
           continue
         }
         if (line.startsWith('CMD_B64:')) {
           const spoken = Buffer.from(line.slice(8), 'base64').toString('utf8').trim()
           if (spoken) {
-            broadcast('cuesta:dictation:status', {
+            pushDictation({
               state: isSpeechListening ? 'listening' : 'done',
               text: spoken,
               rawText: spoken,
@@ -194,7 +203,7 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
         if (line.startsWith('FINAL_B64:')) {
           const spoken = Buffer.from(line.slice(10), 'base64').toString('utf8').trim()
           if (spoken) {
-            broadcast('cuesta:dictation:status', {
+            pushDictation({
               state: isSpeechListening ? 'listening' : 'done',
               text: spoken,
               rawText: spoken,
@@ -212,7 +221,7 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
             fallbackToWindowsSpeech(errMsg)
           } else {
             setSpeechStatus({ state: 'error', detail: errMsg })
-            broadcast('cuesta:dictation:status', { state: 'error', text: errMsg })
+            pushDictation({ state: 'error', text: errMsg })
           }
         }
       }
@@ -227,7 +236,7 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
         fallbackToWindowsSpeech(err.message)
       } else {
         setSpeechStatus({ state: 'error', detail: err.message })
-        broadcast('cuesta:dictation:status', { state: 'error', text: `Windows Speech failed: ${err.message}` })
+        pushDictation({ state: 'error', text: `Windows Speech failed: ${err.message}` })
       }
     })
 
@@ -242,7 +251,7 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
       pendingSpeechStart = false
       if (isSpeechListening) {
         isSpeechListening = false
-        broadcast('cuesta:dictation:status', { state: 'off', text: '' })
+        pushDictation({ state: 'off', text: '' })
       }
       if (replacing) return
       if (targetEngine === 'whisper' && !speechFallbackAttempted) {
@@ -381,6 +390,9 @@ function restartSpeechEngine() {
   return { ok: true }
 }
 
+  let holdToTalkActive = false
+  let holdToTalkTranscript = ''
+
   return {
     start: (provider = 'whisper', autoStart = false) => startSpeechWorker(provider, autoStart),
     toggle: (provider) => toggleDictation(provider),
@@ -388,6 +400,45 @@ function restartSpeechEngine() {
     restart: () => restartSpeechEngine(),
     getEngine: () => currentSpeechEngine,
     isListening: () => isSpeechListening,
+    /**
+     * Hold-to-talk: start listening immediately (Ctrl+Win held down).
+     * Accumulates transcript fragments until stopHoldToTalk is called.
+     */
+    startHoldToTalk: () => {
+      holdToTalkActive = true
+      holdToTalkTranscript = ''
+      if (!isSpeechListening) {
+        if (!speechWorkerProcess || !speechWorkerProcess.stdin || speechWorkerProcess.killed) {
+          startSpeechWorker(currentSpeechEngine || 'whisper', true)
+        } else if (!speechReady) {
+          pendingSpeechStart = true
+        } else {
+          setSpeechWorkerMode(currentVoiceMode)
+          try { speechWorkerProcess.stdin.write('START\n') } catch {}
+        }
+      }
+    },
+    /**
+     * Hold-to-talk: stop listening (Ctrl+Win released).
+     * Flushes any buffered speech in the worker, which emits FINAL_B64 before STATUS:off.
+     */
+    stopHoldToTalk: () => {
+      if (!holdToTalkActive) return
+      holdToTalkActive = false
+      pendingSpeechStart = false
+      if (isSpeechListening && speechWorkerProcess && speechWorkerProcess.stdin && !speechWorkerProcess.killed) {
+        try { speechWorkerProcess.stdin.write('STOP\n') } catch {}
+      } else {
+        pushDictation({ state: 'off', text: '' })
+      }
+    },
+    isHoldToTalkActive: () => holdToTalkActive,
+    appendHoldTranscript: (text) => {
+      if (holdToTalkActive && text) {
+        holdToTalkTranscript += (holdToTalkTranscript ? ' ' : '') + text.trim()
+      }
+    },
+    getHoldTranscript: () => holdToTalkTranscript,
     status: async (force = false) => {
       const probe = await probePythonSpeechRuntime(force)
       return {

@@ -95,10 +95,14 @@ export function applySignalAccuracyGuard(
     const blinkLeft = liveFeatures[8] ?? 0
     const blinkRight = liveFeatures[9] ?? 0
     const minEye = Math.min(blinkLeft, blinkRight)
+    const maxEye = Math.max(blinkLeft, blinkRight)
     const asymmetry = Math.abs(blinkLeft - blinkRight)
-    // Closing one eye only (or asymmetrical wink) must NOT trigger Both-Eyes Blink
-    if (minEye < 0.25 || (asymmetry > 0.28 && Math.max(blinkLeft, blinkRight) > 0.35)) {
-      return rawScore * 0.2
+    // Closing one eye only (or asymmetrical wink) must NOT trigger Both-Eyes Blink.
+    // A genuine two-eye blink needs BOTH eyes closed strongly with low asymmetry.
+    // If either eye stays below 0.25 (still mostly open), suppress.
+    // If the asymmetry exceeds 0.20 and the stronger eye is active, it's a wink.
+    if (minEye < 0.25 || (asymmetry > 0.20 && maxEye > 0.30)) {
+      return rawScore * 0.15
     }
   }
 

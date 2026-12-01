@@ -1,0 +1,104 @@
+[
+  {
+    "text": "Cuesta is a personal hands-free control layer for Windows.",
+    "caption": "Cuesta is a personal hands-free control layer for Windows.",
+    "actions": []
+  },
+  {
+    "text": "In Studio, train a switch from your own resting signal.",
+    "caption": "Train a switch from your own resting signal.",
+    "actions": [
+      { "at": 700, "type": "click", "value": "Train New Switch" }
+    ]
+  },
+  {
+    "text": "Hold still for a three second baseline. Cuesta learns your neutral face.",
+    "caption": "A three second baseline learns your neutral face.",
+    "actions": [
+      { "at": 700, "type": "clickContains", "value": "Calibration" }
+    ]
+  },
+  {
+    "text": "Now teach the movement. Capture one.",
+    "caption": "Teach the movement. Capture one.",
+    "actions": [
+      { "at": 1100, "type": "clickPrefix", "value": "Manual Capture" }
+    ]
+  },
+  {
+    "text": "Capture two.",
+    "caption": "Capture two.",
+    "actions": [
+      { "at": 500, "type": "clickPrefix", "value": "Manual Capture" }
+    ]
+  },
+  {
+    "text": "Capture three.",
+    "caption": "Capture three.",
+    "actions": [
+      { "at": 500, "type": "clickPrefix", "value": "Manual Capture" }
+    ]
+  },
+  {
+    "text": "Verify the gate, then arm and save the profile.",
+    "caption": "Verify the gate, then arm and save the profile.",
+    "actions": [
+      { "at": 1900, "type": "click", "value": "Arm & Save Switch" },
+      { "at": 2900, "type": "scrollMainTop" }
+    ]
+  },
+  {
+    "text": "One switch is armed and saved locally.",
+    "caption": "One switch is armed and saved locally.",
+    "actions": []
+  },
+  {
+    "text": "Dictation is global. Control plus Windows starts it anywhere.",
+    "caption": "Dictation is global: Control plus Windows starts it anywhere.",
+    "actions": [
+      { "at": 500, "type": "dictation", "value": "starting" },
+      { "at": 1600, "type": "dictation", "value": "listening" }
+    ]
+  },
+  {
+    "text": "In the browser preview, we can show the result in the scratchpad.",
+    "caption": "In browser preview, the result appears in the scratchpad.",
+    "actions": [
+      { "at": 300, "type": "nav", "value": "/sandbox?demo" },
+      { "at": 1400, "type": "focusScratchpad" },
+      { "at": 2300, "type": "insertDictation", "value": "Open Notepad and paste this dictated sentence." },
+      { "at": 2700, "type": "dictation", "value": "done" }
+    ]
+  },
+  {
+    "text": "Text lands in the focused field, or copies to the clipboard when nothing is focused.",
+    "caption": "Text lands in the focused field, or copies to the clipboard.",
+    "actions": [
+      { "at": 600, "type": "dictationNotice", "value": "Copied to clipboard (no focused text field)." }
+    ]
+  },
+  {
+    "text": "Settings exposes the live engine, model and Python status.",
+    "caption": "Settings exposes the live engine, model and Python status.",
+    "actions": [
+      { "at": 400, "type": "nav", "value": "/settings?demo" }
+    ]
+  },
+  {
+    "text": "If Whisper is unavailable, a deterministic formatter keeps text usable.",
+    "caption": "If Whisper is unavailable, a deterministic formatter keeps text usable.",
+    "actions": []
+  },
+  {
+    "text": "Shift plus Windows drops into the floating HUD.",
+    "caption": "Shift plus Windows drops into the floating HUD.",
+    "actions": [
+      { "at": 900, "type": "click", "value": "Float Pill" }
+    ]
+  },
+  {
+    "text": "Cuesta stays out of the way until a switch calls it.",
+    "caption": "Cuesta stays out of the way until a switch calls it.",
+    "actions": []
+  }
+]

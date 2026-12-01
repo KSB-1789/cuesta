@@ -55,4 +55,9 @@ contextBridge.exposeInMainWorld('cuestaDesktop', {
     ipcRenderer.on('cuesta:hotkey', handler)
     return () => ipcRenderer.removeListener('cuesta:hotkey', handler)
   },
+  onDictationHold: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('cuesta:dictation:hold', handler)
+    return () => ipcRenderer.removeListener('cuesta:dictation:hold', handler)
+  },
 })

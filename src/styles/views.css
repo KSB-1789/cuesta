@@ -50,7 +50,7 @@
   border-color: var(--signal-emerald);
   box-shadow: 0 0 0 2px var(--signal-emerald-dim);
 }
-.scan-selected { background: rgba(52, 211, 153, 0.06); }
+.scan-selected { background: var(--signal-emerald-wash); }
 .scan-card-inner {
   display: flex;
   align-items: center;
@@ -145,7 +145,7 @@
 .log-source-switch { background: var(--signal-emerald-dim); color: var(--signal-emerald); }
 .log-source-dwell { background: var(--signal-emerald-dim); color: var(--signal-emerald); }
 .log-source-voice { background: var(--signal-blue-dim); color: var(--signal-blue); }
-.log-source-manual { background: rgba(255, 255, 255, 0.08); color: var(--color-text-secondary); }
+.log-source-manual { background: var(--surface-soft); color: var(--color-text-secondary); }
 .log-action { color: var(--color-primary); font-family: var(--font-mono); font-size: 11.5px; }
 
 /* Settings & Apps Page */
@@ -240,14 +240,14 @@
 .compact-hud-widget {
   width: 504px;
   height: 52px;
-  background: rgba(13, 13, 16, 0.88);
+  background: var(--bg-hud-glass);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid var(--surface-raised);
   border-radius: var(--radius-pill);
   box-shadow:
-    0 18px 40px -8px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.14);
+    0 18px 40px -8px var(--shadow-hud),
+    inset 0 1px 0 0 var(--surface-line-soft);
   display: flex;
   align-items: center;
   padding: 0 10px;
@@ -256,9 +256,9 @@
   transition-property: border-color;
   transition-duration: 150ms;
 }
-.compact-hud-widget.hud-listening { border-color: rgba(248, 113, 113, 0.45); }
-.compact-hud-widget.hud-triggered { border-color: rgba(52, 211, 153, 0.55); }
-.compact-hud-widget.hud-paused { border-color: rgba(248, 113, 113, 0.42); }
+.compact-hud-widget.hud-listening { border-color: var(--signal-coral-border); }
+.compact-hud-widget.hud-triggered { border-color: var(--signal-emerald-border-strong); }
+.compact-hud-widget.hud-paused { border-color: var(--signal-coral-border); }
 
 .hud-drag-handle {
   display: grid;
@@ -276,7 +276,7 @@
 }
 
 .hud-status-node { display: flex; align-items: center; gap: 5px; }
-.hud-divider { width: 1px; height: 18px; background: rgba(255, 255, 255, 0.08); flex-shrink: 0; }
+.hud-divider { width: 1px; height: 18px; background: var(--surface-soft); flex-shrink: 0; }
 
 .hud-switch-node {
   flex: 1;
@@ -302,7 +302,7 @@
 }
 .hud-mini-meter {
   height: 4px;
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--surface-soft);
   border-radius: var(--radius-pill);
   position: relative;
   overflow: hidden;
@@ -311,9 +311,6 @@
   height: 100%;
   background: var(--signal-emerald);
   border-radius: var(--radius-pill);
-  transition-property: width;
-  transition-duration: 50ms;
-  transition-timing-function: linear;
 }
 .hud-mini-fill.triggered { background: var(--color-primary); }
 .hud-mini-thresh {
@@ -321,7 +318,7 @@
   top: 0;
   bottom: 0;
   width: 2px;
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--text-strong);
 }
 
 .hud-pill-btn,
@@ -331,8 +328,8 @@
   -webkit-app-region: no-drag;
   height: 30px;
   padding: 0 9px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--border-hairline);
+  border: 1px solid var(--surface-soft);
   color: var(--color-text);
   border-radius: var(--radius-pill);
   cursor: pointer;
@@ -362,7 +359,7 @@
 .hud-dictation-btn.listening {
   background: var(--signal-coral-dim);
   color: var(--signal-coral);
-  border-color: rgba(248, 113, 113, 0.45);
+  border-color: var(--signal-coral-border);
 }
 .hud-icon-btn.active-pulse {
   background: var(--signal-emerald);
@@ -371,24 +368,24 @@
 .hud-icon-btn.is-paused-btn {
   background: var(--signal-coral-dim);
   color: var(--signal-coral);
-  border-color: rgba(248, 113, 113, 0.40);
+  border-color: var(--signal-coral-border);
 }
 .hud-icon-btn.is-control-btn {
   background: var(--signal-blue-dim);
   color: var(--signal-blue);
-  border-color: rgba(96, 165, 250, 0.40);
+  border-color: var(--signal-blue-border);
 }
 
 /* Downward Expanding Wispr-Flow Speech & Event Capsule */
 .hud-live-drawer {
   width: 416px;
   padding: 8px 14px;
-  background: rgba(13, 13, 16, 0.90);
+  background: var(--bg-hud-glass);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  border: 1px solid var(--surface-raised);
   border-radius: 14px;
-  box-shadow: 0 14px 32px -6px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 14px 32px -6px var(--shadow-hud);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -417,7 +414,7 @@
 }
 .hud-drawer-engine {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--color-text-muted);
   flex-shrink: 0;

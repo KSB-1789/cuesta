@@ -7,6 +7,15 @@
   --bg-panel-inset: #17171a;
   --bg-field: #0c0c0e;
   --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-canvas-glass: rgba(10, 10, 10, 0.72);
+  --bg-hud-glass: rgba(13, 13, 16, 0.88);
+
+  --surface-soft: rgba(255, 255, 255, 0.07);
+  --surface-raised: rgba(255, 255, 255, 0.11);
+  --surface-line-soft: rgba(255, 255, 255, 0.14);
+  --text-strong: rgba(255, 255, 255, 0.75);
+  --shadow-ink: rgba(0, 0, 0, 0.55);
+  --shadow-hud: rgba(0, 0, 0, 0.72);
 
   --border-hairline: rgba(255, 255, 255, 0.06);
   --border-strong: rgba(255, 255, 255, 0.12);
@@ -23,11 +32,16 @@
   /* Strict Signal-Only Green & Semantic Taxonomy */
   --signal-emerald: #34d399;
   --signal-emerald-dim: rgba(52, 211, 153, 0.14);
+  --signal-emerald-wash: rgba(52, 211, 153, 0.06);
+  --signal-emerald-border-soft: rgba(52, 211, 153, 0.25);
   --signal-emerald-border: rgba(52, 211, 153, 0.34);
+  --signal-emerald-border-strong: rgba(52, 211, 153, 0.55);
   --signal-blue: #60a5fa;
   --signal-blue-dim: rgba(96, 165, 250, 0.14);
+  --signal-blue-border: rgba(96, 165, 250, 0.34);
   --signal-coral: #f87171;
   --signal-coral-dim: rgba(248, 113, 113, 0.14);
+  --signal-coral-border: rgba(248, 113, 113, 0.38);
 
   --radius-panel: 12px;
   --radius-card: 10px;
@@ -47,7 +61,7 @@
 html, body, #root {
   height: 100%;
   width: 100%;
-  overflow: hidden;
+  overflow: clip;
   background-color: var(--bg-canvas);
   color: var(--color-text);
   caret-color: var(--signal-emerald);
@@ -82,7 +96,7 @@ html.hud-window-mode,
 html.hud-window-mode body,
 html.hud-window-mode #root {
   background: transparent !important;
-  overflow: hidden !important;
+  overflow: clip !important;
 }
 
 .capture-video-hidden {
@@ -331,7 +345,7 @@ html.hud-window-mode #root {
 
 kbd {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   padding: 2px 6px;
   background: var(--bg-field);
@@ -345,7 +359,7 @@ kbd {
   align-items: center;
   gap: 3px;
 }
-.hotkey-plus { font-size: 10px; color: var(--color-text-muted); }
+.hotkey-plus { font-size: 11px; color: var(--color-text-muted); }
 
 /* Inputs & Sliders */
 .text-input, .select-input {
@@ -358,7 +372,7 @@ kbd {
   font-family: inherit;
   font-size: 13px;
   outline: none;
-  transition-property: border-color, box-shadow;
+  transition-property: border-color;
   transition-duration: 140ms;
 }
 .text-input::placeholder { color: var(--color-text-muted); }

@@ -34,6 +34,7 @@ import { useSwitchTraining } from './lib/use-switch-training'
 import { Sidebar } from './components/Sidebar'
 import { HudTopBar } from './components/HudTopBar'
 import { CompactHudView } from './components/CompactHudView'
+import { DictationOverlay } from './components/DictationOverlay'
 import { VirtualCursorOverlay } from './components/VirtualCursorOverlay'
 import { StudioPage } from './pages/StudioPage'
 import { SandboxPage } from './pages/SandboxPage'
@@ -42,9 +43,9 @@ import { SettingsPage } from './pages/SettingsPage'
 function clickDomElementAt(clientX: number, clientY: number): boolean {
   const raw = document.elementFromPoint(clientX, clientY) as HTMLElement | null
   if (!raw) return false
-  const target = (raw.closest(
+  const target = raw.closest(
     'button, a, input, textarea, select, label, [role="button"], .scan-target-card, .chip'
-  ) ?? raw) as HTMLElement
+  ) as HTMLElement | null
   if (target && typeof target.click === 'function') {
     if (typeof target.focus === 'function') target.focus()
     target.click()
@@ -56,11 +57,17 @@ function clickDomElementAt(clientX: number, clientY: number): boolean {
 export default function App() {
   const search = useMemo(() => new URLSearchParams(window.location.search), [])
   const isHudWindow = useMemo(() => search.has('hud'), [search])
+  const isDictationWindow = useMemo(() => search.has('dictation'), [search])
   const demoMode = useMemo(() => search.has('demo'), [search])
 
   // Dedicated Transparent Floating HUD Window Renderer (Electron Window #2)
   if (isHudWindow) {
     return <StandaloneHudApp />
+  }
+
+  // Dedicated Clicky-style Dictation Overlay Renderer (Electron Window #3)
+  if (isDictationWindow) {
+    return <DictationOverlay />
   }
 
   return <StudioApp initialDemoMode={demoMode} />
@@ -144,7 +151,12 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
 
   const [hudMode, setHudMode] = useState<'studio' | 'hud'>('studio')
   const [profiles, setProfiles] = useState<SwitchProfile[]>(() => loadProfiles(initialDemoMode))
-  const [settings, setSettings] = useState<Settings>(() => loadSettings())
+  const [settings, setSettings] = useState<Settings>(() => {
+    const loaded = loadSettings()
+    return desktopAvailable() && loaded.speechProvider === 'browser-speech'
+      ? { ...loaded, speechProvider: 'whisper' }
+      : loaded
+  })
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === settings.activeProfileId) ?? profiles[0] ?? null,
     [profiles, settings.activeProfileId]
@@ -315,6 +327,13 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       if (payload.chord === 'Alt+C') recenterPointer()
       else if (payload.chord === 'Alt+P') togglePauseGestures()
     })
+    const unsubHoldToTalk = window.cuestaDesktop?.onDictationHold?.((payload) => {
+      if (payload.held) {
+        dictationService.startHoldToTalk()
+      } else {
+        dictationService.stopHoldToTalk()
+      }
+    })
     return () => {
       dictationService.setActionHandler(null)
       dictationService.setVoiceModeHandler(null)
@@ -324,6 +343,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       unsubMode?.()
       unsubHudCmd?.()
       unsubShortcut?.()
+      unsubHoldToTalk?.()
     }
   }, [activeProfile])
 
@@ -516,19 +536,15 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   }
 
   function togglePauseGestures() {
-    setSettings((curr) => {
-      const next = !curr.gesturesPaused
-      showNotice(next ? 'All gestures & head cursor paused (Alt+P to resume).' : 'Gestures resumed.')
-      return { ...curr, gesturesPaused: next }
-    })
+    const next = !settingsRef.current.gesturesPaused
+    setSettings((curr) => ({ ...curr, gesturesPaused: next }))
+    showNotice(next ? 'All gestures & head cursor paused (Alt+P to resume).' : 'Gestures resumed.')
   }
 
   function toggleVoiceMode(explicit?: VoiceMode) {
-    setSettings((curr) => {
-      const next: VoiceMode = explicit ?? (curr.voiceMode === 'dictation' ? 'control' : 'dictation')
-      showNotice(next === 'control' ? 'Voice: Device Control Mode' : 'Voice: Dictation Mode')
-      return { ...curr, voiceMode: next }
-    })
+    const next: VoiceMode = explicit ?? (settingsRef.current.voiceMode === 'dictation' ? 'control' : 'dictation')
+    setSettings((curr) => ({ ...curr, voiceMode: next }))
+    showNotice(next === 'control' ? 'Voice: Device Control Mode' : 'Voice: Dictation Mode')
   }
 
   function updateHeadPointer(patch: Partial<HeadPointerConfig>) {
@@ -536,6 +552,10 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   }
 
   function recenterPointer() {
+    if (settingsRef.current.gesturesPaused) {
+      showNotice('Gestures are paused. Resume before recentering.')
+      return
+    }
     const feats = latestFeaturesRef.current
     headPointerRef.current.recenter(feats?.[52], feats?.[53])
     setCursorUi({ nx: 0.5, ny: 0.5, dwellProgress: 0 })
@@ -585,7 +605,15 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   }
 
   function triggerAction(action: ActionKind, mappedKey?: string, targetApp?: string, source = 'switch') {
-    window.dispatchEvent(new CustomEvent('cuesta:action:triggered', { detail: { action, source } }))
+    const focusedSelect =
+      action === 'select' && document.hasFocus()
+        ? (document.querySelector('[data-scan-focused="true"]') as HTMLElement | null)
+        : null
+    window.dispatchEvent(
+      new CustomEvent('cuesta:action:triggered', {
+        detail: { action, source, domHandled: Boolean(focusedSelect) },
+      })
+    )
 
     if (action === 'toggle-pointer') {
       togglePointer()
@@ -607,14 +635,14 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     if (action === 'click' || action === 'double-click' || action === 'right-click') {
       setCursorJustClicked(true)
       window.setTimeout(() => setCursorJustClicked(false), 180)
-      if (desktopAvailable()) {
-        void sendCursorClick(action)
-      }
-      // Guarantee in-app interactive elements & focused scan targets receive click
       const vx = cursorUi.nx * window.innerWidth
       const vy = cursorUi.ny * window.innerHeight
-      const clicked = settingsRef.current.headPointer.enabled ? clickDomElementAt(vx, vy) : false
-      if (!clicked) {
+      const domClicked =
+        action === 'click' && settingsRef.current.headPointer.enabled ? clickDomElementAt(vx, vy) : false
+      if (!domClicked && desktopAvailable()) {
+        void sendCursorClick(action)
+      }
+      if (!domClicked && action === 'click') {
         const focused = document.querySelector('[data-scan-focused="true"], .scan-focused') as HTMLElement | null
         focused?.click()
       }
@@ -622,9 +650,8 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     }
 
     if (action === 'select') {
-      const focusedScan = document.querySelector('[data-scan-focused="true"]') as HTMLElement | null
-      if (focusedScan && document.hasFocus()) {
-        focusedScan.click()
+      if (focusedSelect) {
+        focusedSelect.click()
         return
       }
       void sendDesktopAction('select', mappedKey || 'Enter', targetApp)
@@ -651,13 +678,20 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     showNotice('Switch removed.')
   }
 
+  function updateProfile(id: string, patch: Partial<SwitchProfile>) {
+    setProfiles((curr) => curr.map((p) => (p.id === id ? { ...p, ...patch } : p)))
+  }
+
   function toggleProfileEnabled(id: string) {
     setProfiles((curr) => curr.map((p) => (p.id === id ? { ...p, enabled: !(p.enabled ?? true) } : p)))
   }
 
   async function handleImportFile(file: File) {
     try {
-      const imported = await importProfiles(file)
+      const imported = (await importProfiles(file)).map((profile) => ({
+        ...profile,
+        enabled: profile.enabled !== false,
+      }))
       setProfiles((curr) => [...imported, ...curr.filter((p) => !imported.some((item) => item.id === p.id))])
       showNotice(`${imported.length} switch(es) imported.`)
     } catch (err) {
@@ -721,7 +755,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
           <div className="cuesta-workspace-column">
             {desktopAvailable() && (
               <div className="cuesta-titlebar" aria-hidden="true">
-                <span className="titlebar-caption">CUESTA CONTROL LAYER</span>
+                <span className="titlebar-caption">Cuesta control layer</span>
               </div>
             )}
 
@@ -756,6 +790,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
                   cursorUi={cursorUi}
                   training={training}
                   onToggleProfile={toggleProfileEnabled}
+                  onUpdateProfile={updateProfile}
                   onDeleteProfile={deleteProfile}
                   onTogglePause={togglePauseGestures}
                   onRequestCamera={enableCamera}
@@ -776,6 +811,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
                   dictationState={dictationState}
                   pointerEnabled={settings.headPointer.enabled}
                   voiceMode={settings.voiceMode}
+                  scanIntervalMs={settings.scanIntervalMs}
                   onToggleVoiceMode={toggleVoiceMode}
                   onTogglePointer={togglePointer}
                   onNotice={showNotice}

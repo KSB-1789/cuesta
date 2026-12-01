@@ -55,7 +55,7 @@ public static class CuestaKeyboardHook {
                 if (ctrlDown && winDown && !armedCtrlWin) {
                     armedCtrlWin = true;
                     suppressWinUp = true;
-                    Console.WriteLine("CUESTA_CTRL_WIN");
+                    Console.WriteLine("CUESTA_CTRL_WIN_DOWN");
                     Console.Out.Flush();
                 }
                 if (shiftDown && winDown && !armedShiftWin) {
@@ -71,13 +71,23 @@ public static class CuestaKeyboardHook {
                     winDown = false;
                     if (suppressWinUp) {
                         suppressWinUp = false;
+                        // Emit CTRL_WIN_UP when the hold-to-talk chord is released
+                        if (armedCtrlWin) {
+                            Console.WriteLine("CUESTA_CTRL_WIN_UP");
+                            Console.Out.Flush();
+                        }
                         armedCtrlWin = false;
                         armedShiftWin = false;
                         return (IntPtr)1;
                     }
                 }
 
-                if (!ctrlDown || !winDown) armedCtrlWin = false;
+                // Emit CTRL_WIN_UP if either Ctrl or Win is released while armed
+                if (armedCtrlWin && (!ctrlDown || !winDown)) {
+                    armedCtrlWin = false;
+                    Console.WriteLine("CUESTA_CTRL_WIN_UP");
+                    Console.Out.Flush();
+                }
                 if (!shiftDown || !winDown) armedShiftWin = false;
             }
             bool isModifier = vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT ||

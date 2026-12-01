@@ -271,4 +271,78 @@ describe('dictation service', () => {
       ;(globalThis as any).localStorage = originalLocalStorage
     }
   })
+
+  it('accumulates speech during hold-to-talk and pastes after STATUS:off flush', async () => {
+    const pasteExternalText = vi.fn().mockResolvedValue({ ok: true })
+    const toggleDictation = vi.fn().mockResolvedValue({ ok: true, state: 'listening' })
+    ;(globalThis as any).document = { activeElement: null }
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: {
+        isDesktop: true,
+        pasteExternalText,
+        toggleDictation,
+      },
+    }
+    ;(globalThis as any).CustomEvent = function (name: string, detail: any) {
+      return { name, detail }
+    }
+
+    const service = new DictationService()
+    service.setAiConfig(false, '')
+    service.setVoiceMode('dictation')
+
+    // 1. Ctrl+Win held down -> starts hold-to-talk without double-toggling toggleDictation
+    service.startHoldToTalk()
+    expect(toggleDictation).not.toHaveBeenCalled()
+    expect(service.isHoldToTalkActive()).toBe(true)
+
+    // 2. Utterance arrives mid-hold -> accumulated, not pasted yet
+    service.syncDesktopStatus({ state: 'listening', text: 'hello world', rawText: 'hello world', isFinal: true })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(pasteExternalText).not.toHaveBeenCalled()
+
+    // 3. Ctrl+Win released -> waits for worker flush
+    service.stopHoldToTalk()
+    expect(toggleDictation).not.toHaveBeenCalled()
+    expect(pasteExternalText).not.toHaveBeenCalled()
+
+    // 4. Flushed utterance arrives right before STATUS:off
+    service.syncDesktopStatus({ state: 'listening', text: 'testing dictation', rawText: 'testing dictation', isFinal: true })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(pasteExternalText).not.toHaveBeenCalled()
+
+    // 5. Worker emits STATUS:off -> formats and pastes full accumulated text
+    service.syncDesktopStatus({ state: 'off', text: '' })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(pasteExternalText).toHaveBeenCalledWith('Hello world testing dictation ')
+    expect(service.isHoldToTalkActive()).toBe(false)
+  })
+
+  it('never dumps a dictation into a focused non-text control such as a slider', () => {
+    const pasteExternalText = vi.fn().mockResolvedValue({ ok: true })
+    const mockRange = {
+      value: '50',
+      type: 'range',
+      selectionStart: 0,
+      selectionEnd: 0,
+      dispatchEvent: vi.fn(),
+    }
+    ;(globalThis as any).HTMLInputElement = function () {}
+    Object.setPrototypeOf(mockRange, (globalThis as any).HTMLInputElement.prototype)
+    ;(globalThis as any).document = { activeElement: mockRange, hasFocus: () => true }
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: { isDesktop: true, pasteExternalText },
+    }
+    ;(globalThis as any).CustomEvent = function (name: string, detail: any) {
+      return { name, detail }
+    }
+
+    const service = new DictationService()
+    service.insertTranscribedText('hello world', true)
+
+    expect(mockRange.value).toBe('50')
+    expect(pasteExternalText).toHaveBeenCalledWith('hello world ')
+  })
 })

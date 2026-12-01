@@ -28,6 +28,7 @@ const fs = require('fs')
 
 let mainWindow = null
 let hudWindow = null
+let dictationOverlay = null
 let chordProcess = null
 let actionWorkerProcess = null
 let currentHudMode = 'studio'
@@ -56,6 +57,9 @@ function broadcast(channel, payload) {
   }
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.webContents.send(channel, payload)
+  }
+  if (channel === 'cuesta:dictation:status') {
+    dictationOverlay?.send(channel, payload)
   }
 }
 
@@ -331,6 +335,32 @@ function sendToWorker(command) {
 }
 
 const { createSpeechHost } = require('./speech-host.cjs')
+const { createDictationOverlay } = require('./dictation-overlay.cjs')
+
+dictationOverlay = createDictationOverlay({
+  BrowserWindow,
+  screen,
+  rendererPath: path.join(__dirname, '..', 'dist', 'index.html'),
+  preloadPath: path.join(__dirname, 'preload.cjs'),
+  log,
+})
+
+/** Show or retire the floating dictation overlay based on speech events. */
+function handleDictationSignal(payload) {
+  const state = payload?.state
+  if (state === 'error') {
+    dictationOverlay.show()
+    dictationOverlay.hide(4200)
+    return
+  }
+  if (state === 'listening' || state === 'starting' || state === 'transcribing') {
+    dictationOverlay.show()
+    return
+  }
+  if (state === 'off' || state === 'done') {
+    dictationOverlay.hide(900)
+  }
+}
 
 const speechHost = createSpeechHost({
   isWindows,
@@ -339,9 +369,13 @@ const speechHost = createSpeechHost({
   broadcast,
   log,
   sendToWorker,
+  onDictationStatus: handleDictationSignal,
 })
 
 function toggleDictation(provider) {
+  // Remember where the user was typing before the microphone takes over, so the
+  // finished transcript is pasted back into that window.
+  sendToWorker(`CAPTURE_TARGET:${process.pid}`)
   return speechHost.toggle(provider)
 }
 
@@ -355,21 +389,18 @@ function restartSpeechEngine() {
 
 function pasteExternalText(text) {
   if (!isWindows || !text) return Promise.resolve({ ok: false })
-  let prevClipboard = ''
-  try { prevClipboard = clipboard.readText() } catch {}
   clipboard.writeText(text)
-  const res =
-    sendToWorker('PASTE') ||
-    runPowerShell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')")
-  // Preserve prior user clipboard once target window has processed Ctrl+V
-  setTimeout(() => {
-    try {
-      if (clipboard.readText() === text) {
-        clipboard.writeText(prevClipboard || '')
-      }
-    } catch {}
-  }, 240)
-  return res
+  // Put the keyboard back in the window the user was dictating into; the speech
+  // round trip can take seconds and something else may have grabbed focus.
+  sendToWorker('REFOCUS_TARGET')
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      const res =
+        sendToWorker('PASTE') ||
+        runPowerShell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')")
+      Promise.resolve(res).then(() => resolve({ ok: true })).catch(() => resolve({ ok: false }))
+    }, 80)
+  })
 }
 
 function runDeviceCommand(command) {
@@ -517,17 +548,34 @@ function nativeAction(action, key, targetAppId) {
 function startKeyboardHook() {
   const scriptPath = getWorkerPath('keyboard-hook.ps1')
   chordProcess = spawn(powershell, ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true })
-  let output = ''
+  let lineBuffer = ''
   chordProcess.stdout.on('data', (data) => {
-    output += data.toString()
-    if (output.includes('CUESTA_CTRL_WIN')) {
-      output = output.replace('CUESTA_CTRL_WIN', '')
-      void toggleDictation()
-    }
-    if (output.includes('CUESTA_SHIFT_WIN')) {
-      output = output.replace('CUESTA_SHIFT_WIN', '')
-      const nextMode = currentHudMode === 'hud' ? 'studio' : 'hud'
-      setWindowMode(nextMode)
+    lineBuffer += data.toString()
+    const lines = lineBuffer.split(/\r?\n/)
+    lineBuffer = lines.pop() ?? ''
+    for (const raw of lines) {
+      const line = raw.trim()
+      if (!line) continue
+      if (line === 'CUESTA_CTRL_WIN_DOWN') {
+        // Hold-to-talk: remember the app being dictated into, show the overlay,
+        // then start the speech worker on key down.
+        sendToWorker(`CAPTURE_TARGET:${process.pid}`)
+        dictationOverlay.show()
+        speechHost.startHoldToTalk()
+        broadcast('cuesta:dictation:hold', { held: true })
+        continue
+      }
+      if (line === 'CUESTA_CTRL_WIN_UP') {
+        // Hold-to-talk: stop dictation on key up, flush transcript
+        speechHost.stopHoldToTalk()
+        broadcast('cuesta:dictation:hold', { held: false })
+        continue
+      }
+      if (line === 'CUESTA_SHIFT_WIN') {
+        const nextMode = currentHudMode === 'hud' ? 'studio' : 'hud'
+        setWindowMode(nextMode)
+        continue
+      }
     }
   })
   chordProcess.stderr.on('data', (data) => log(`Keyboard hook: ${data.toString().trim()}`))
@@ -666,6 +714,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   speechHost.shutdown()
+  dictationOverlay?.destroy()
   if (actionWorkerProcess) {
     try { actionWorkerProcess.stdin.write('QUIT\n') } catch {}
     actionWorkerProcess.kill()
