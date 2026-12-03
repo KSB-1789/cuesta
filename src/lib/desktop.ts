@@ -59,6 +59,7 @@ declare global {
       runDeviceCommand: (command: DeviceCommand) => Promise<{ ok: boolean; reason?: string }>
       toggleDictation: (provider?: string) => Promise<{ ok: boolean; reason?: string; state?: string }>
       setDictationMode: (mode: VoiceMode) => void
+      getDictationUiState?: () => Promise<{ mode: VoiceMode | null }>
       getSpeechStatus: () => Promise<SpeechEngineStatus>
       restartSpeechEngine: () => Promise<{ ok: boolean; reason?: string }>
       onSpeechStatus: (callback: (payload: SpeechEngineStatus) => void) => (() => void) | void
@@ -83,7 +84,8 @@ declare global {
       moveCursor: (x: number, y: number) => void
       cursorClick: (kind?: 'click' | 'double-click' | 'right-click') => Promise<{ ok: boolean }>
       onShortcut: (callback: (payload: { chord: string }) => void) => (() => void) | void
-      onDictationHold: (callback: (payload: { held: boolean }) => void) => (() => void) | void
+      onDictationHold: (callback: (payload: { held: boolean; mode?: VoiceMode }) => void) => (() => void) | void
+      onDictationModeOverride: (callback: (payload: { mode: VoiceMode | null }) => void) => (() => void) | void
     }
   }
 }

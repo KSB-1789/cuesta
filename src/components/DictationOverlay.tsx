@@ -36,6 +36,7 @@ function appendTranscript(current: string, next: string): string {
  */
 export function DictationOverlay() {
   const [view, setView] = useState<OverlayView>(INITIAL)
+  const [mode, setMode] = useState<'dictation' | 'control'>('dictation')
   const [bars, setBars] = useState<number[]>(() => Array(24).fill(0.08))
   const idleTimer = useRef<number | null>(null)
 
@@ -104,10 +105,24 @@ export function DictationOverlay() {
     }
 
     const unsub = window.cuestaDesktop?.onDictationStatus(handle)
+    // Win+Alt forces Device Control for one utterance; the pill says so instead
+    // of looking like plain dictation that mysteriously swallowed the words.
+    const unsubMode = window.cuestaDesktop?.onDictationModeOverride?.((payload) => {
+      setMode(payload?.mode === 'control' ? 'control' : 'dictation')
+    })
+    // The overlay window is built lazily on the first utterance, so it typically
+    // mounts *after* the override broadcast for that hold. Ask once on mount.
+    void window.cuestaDesktop
+      ?.getDictationUiState?.()
+      .then((state) => {
+        if (state?.mode === 'control') setMode('control')
+      })
+      .catch(() => {})
     return () => {
       document.documentElement.classList.remove('dictation-overlay-mode')
       if (idleTimer.current) window.clearTimeout(idleTimer.current)
       unsub?.()
+      unsubMode?.()
     }
   }, [])
 
@@ -117,6 +132,7 @@ export function DictationOverlay() {
   }, [view.volume, view.phase, weights])
 
   const engineLabel = view.engine === 'windows-speech' ? 'WINDOWS SPEECH' : 'WHISPER'
+  const isControl = mode === 'control'
   const statusLabel =
     view.phase === 'error'
       ? 'Speech engine error'
@@ -124,18 +140,24 @@ export function DictationOverlay() {
         ? 'Transcribing…'
         : view.phase === 'done'
           ? 'Inserted'
-          : 'Listening'
+          : isControl
+            ? 'Command mode'
+            : 'Listening'
 
   const placeholder =
     view.phase === 'error'
       ? view.error
       : view.phase === 'transcribing'
-        ? 'Turning your voice into text…'
-        : 'Start speaking — your words land in the app you are typing in.'
+        ? isControl
+          ? 'Running your command…'
+          : 'Turning your voice into text…'
+        : isControl
+          ? 'Say a command — "open calculator", "snap left", "click Save".'
+          : 'Start speaking — your words land in the app you are typing in.'
 
   return (
     <div className="dictation-overlay">
-      <div className={`dictation-pill is-${view.phase}`}>
+      <div className={`dictation-pill is-${view.phase} ${isControl ? 'is-control' : ''}`}>
         <div className="dictation-orb" aria-hidden="true">
           {view.phase === 'error' ? (
             <AlertTriangle size={16} />
@@ -157,7 +179,12 @@ export function DictationOverlay() {
               <kbd>Ctrl</kbd>
               <span>+</span>
               <kbd>Win</kbd>
-              <span>hold to talk</span>
+              <span>talk</span>
+              <span className="dictation-hint-dot">·</span>
+              <kbd>Alt</kbd>
+              <span>+</span>
+              <kbd>Win</kbd>
+              <span>command</span>
             </span>
           </div>
 

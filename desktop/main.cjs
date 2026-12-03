@@ -34,6 +34,13 @@ let dictationOverlay = null
 let chordProcess = null
 let actionWorkerProcess = null
 let currentHudMode = 'studio'
+let currentDictationMode = 'dictation'
+// Set only while a Win+Alt hold is in flight; forces Device Control parsing so a
+// phrase like "open calculator" executes instead of being typed into the field.
+let voiceModeOverride = null
+let voiceModeOverrideTimer = null
+// A mode the user picks while a Win+Alt hold is running, applied when it ends.
+let pendingDictationMode = null
 const pendingUiListResolvers = []
 const pendingUiClickResolvers = []
 const pendingForegroundInfoResolvers = []
@@ -60,7 +67,7 @@ function broadcast(channel, payload) {
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.webContents.send(channel, payload)
   }
-  if (channel === 'cuesta:dictation:status') {
+  if (channel === 'cuesta:dictation:status' || channel === 'cuesta:dictation:mode-override') {
     dictationOverlay?.send(channel, payload)
   }
 }
@@ -356,6 +363,7 @@ function handleDictationSignal(payload) {
   if (state === 'error') {
     dictationOverlay.show()
     dictationOverlay.hide(4200)
+    clearVoiceModeOverride()
     return
   }
   if (state === 'listening' || state === 'starting' || state === 'transcribing') {
@@ -364,6 +372,9 @@ function handleDictationSignal(payload) {
   }
   if (state === 'off' || state === 'done') {
     dictationOverlay.hide(900)
+    // The hold is over (final transcript already dispatched), so drop the
+    // temporary Control mode and hand the worker back to the chosen mode.
+    clearVoiceModeOverride()
   }
 }
 
@@ -385,7 +396,53 @@ function toggleDictation(provider) {
 }
 
 function setSpeechWorkerMode(mode) {
-  speechHost.setMode(mode)
+  const next = mode === 'control' ? 'control' : 'dictation'
+  // While a Win+Alt hold owns the worker, the renderer's mode chatter must not be
+  // remembered as the user's saved mode — that is what left the engine stuck in
+  // Control mode and swallowed the next dictation. A deliberate choice made during
+  // the hold is queued and applied when the hold ends.
+  if (voiceModeOverride) {
+    pendingDictationMode = next
+    return
+  }
+  currentDictationMode = next
+  speechHost.setMode(currentDictationMode)
+}
+
+/**
+ * Win+Alt is the hold-to-talk twin of Ctrl+Win: it forces Device Control mode for
+ * the length of the utterance so "open calculator" is executed rather than typed.
+ * The renderer mirrors the override so transcript routing matches, and the user's
+ * chosen mode comes back as soon as the engine reports the hold finished.
+ */
+function beginControlHold() {
+  if (voiceModeOverride === 'control') return
+  voiceModeOverride = 'control'
+  speechHost.setMode('control')
+  broadcast('cuesta:dictation:mode-override', { mode: 'control' })
+  sendToWorker(`CAPTURE_TARGET:${process.pid}`)
+  dictationOverlay.show()
+  speechHost.startHoldToTalk()
+  broadcast('cuesta:dictation:hold', { held: true, mode: 'control' })
+  // Safety net: a worker that dies without emitting STATUS:off must not leave the
+  // next Ctrl+Win utterance silently running as a command.
+  if (voiceModeOverrideTimer) clearTimeout(voiceModeOverrideTimer)
+  voiceModeOverrideTimer = setTimeout(clearVoiceModeOverride, 25000)
+}
+
+function clearVoiceModeOverride() {
+  if (voiceModeOverrideTimer) {
+    clearTimeout(voiceModeOverrideTimer)
+    voiceModeOverrideTimer = null
+  }
+  if (!voiceModeOverride) return
+  voiceModeOverride = null
+  if (pendingDictationMode) {
+    currentDictationMode = pendingDictationMode
+    pendingDictationMode = null
+  }
+  speechHost.setMode(currentDictationMode)
+  broadcast('cuesta:dictation:mode-override', { mode: null })
 }
 
 function restartSpeechEngine() {
@@ -564,6 +621,9 @@ function startKeyboardHook() {
       if (line === 'CUESTA_CTRL_WIN_DOWN') {
         // Hold-to-talk: remember the app being dictated into, show the overlay,
         // then start the speech worker on key down.
+        // Re-assert the saved mode first so a preceding Win+Alt hold can never
+        // leave this utterance running as a command.
+        speechHost.setMode(currentDictationMode)
         sendToWorker(`CAPTURE_TARGET:${process.pid}`)
         dictationOverlay.show()
         speechHost.startHoldToTalk()
@@ -572,6 +632,16 @@ function startKeyboardHook() {
       }
       if (line === 'CUESTA_CTRL_WIN_UP') {
         // Hold-to-talk: stop dictation on key up, flush transcript
+        speechHost.stopHoldToTalk()
+        broadcast('cuesta:dictation:hold', { held: false })
+        continue
+      }
+      if (line === 'CUESTA_ALT_WIN_DOWN') {
+        // Win+Alt: hold-to-talk that temporarily forces Device Control mode.
+        beginControlHold()
+        continue
+      }
+      if (line === 'CUESTA_ALT_WIN_UP') {
         speechHost.stopHoldToTalk()
         broadcast('cuesta:dictation:hold', { held: false })
         continue
@@ -587,7 +657,7 @@ function startKeyboardHook() {
   chordProcess.on('error', (error) => {
     log(`Keyboard hook failed: ${error.stack || error.message}`)
   })
-  log('global Ctrl+Win & Shift+Win hooks started')
+  log('global Ctrl+Win, Alt+Win & Shift+Win hooks started')
 }
 
 function setWindowMode(mode) {
@@ -639,6 +709,9 @@ app.whenReady().then(() => {
   ipcMain.handle('cuesta:device-cmd', (_event, payload) => runDeviceCommand(payload?.command))
   ipcMain.handle('cuesta:dictation:toggle', (_event, payload) => toggleDictation(payload?.provider))
   ipcMain.on('cuesta:dictation:mode', (_event, payload) => setSpeechWorkerMode(payload?.mode))
+  // The floating dictation pill is created lazily, so it can miss the Win+Alt
+  // override broadcast that started the hold. It asks once on mount instead.
+  ipcMain.handle('cuesta:dictation:ui-state', () => ({ mode: voiceModeOverride }))
   ipcMain.handle('cuesta:speech:status', () => speechHost.status())
   ipcMain.handle('cuesta:speech:restart', () => restartSpeechEngine())
   ipcMain.handle('cuesta:clipboard:paste-text', (_event, payload) => pasteExternalText(payload?.text))

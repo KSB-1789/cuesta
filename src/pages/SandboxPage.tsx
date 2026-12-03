@@ -251,14 +251,14 @@ export function SandboxPage({
                   onClick={() => void dictationService.toggle()}
                 >
                   <Mic size={12} />
-                  <span>{dictationState.state === 'listening' ? 'Stop' : 'Start (Ctrl+Win)'}</span>
+                  <span>{dictationState.state === 'listening' ? 'Stop' : 'Start (Ctrl+Win / Alt+Win)'}</span>
                 </button>
               </div>
             </div>
             <p className="text-xs text-muted">
               {voiceMode === 'control'
-                ? 'Control Mode: say "snap left", "switch window", "click Save", or "open calculator" (requires "open/launch").'
-                : 'Dictation Mode: pure prose + punctuation ("period", "comma", "new line", "scratch that"). Commands ignored.'}
+                ? 'Control Mode: say "snap left", "switch window", "click Save", or "open calculator" (requires "open/launch"). Hold Alt+Win to command without leaving Dictation Mode.'
+                : 'Dictation Mode: pure prose + punctuation ("period", "comma", "new line", "scratch that"). Commands ignored — hold Alt+Win to run one instead.'}
             </p>
             <textarea
               ref={scratchpadRef}

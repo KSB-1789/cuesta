@@ -1,18 +1,62 @@
-import type { Settings, SwitchProfile } from './types'
-import { computeFeatureWeights } from './signal'
+import type { ActionKind, Settings, SignalKind, SwitchProfile } from './types'
+import { clamp, computeFeatureWeights } from './signal'
 
 const PROFILE_KEY = 'cuesta:profiles:v1'
 const SETTINGS_KEY = 'cuesta:settings:v1'
+// Bumped whenever persistence semantics change. Version 1 had the head cursor
+// forced on by the default, so installs that never opted in kept steering the
+// OS cursor even after every trained switch was deleted. Loading a version 1
+// payload now requires a fresh, explicit opt-in.
+const SETTINGS_VERSION = 2
+const FEATURE_COUNT = 55
 
-const demoBaseline = Array(55).fill(0.02)
-const demoPrototype = Array(55).fill(0.02)
+const VALID_SIGNALS: SignalKind[] = [
+  'eyebrow',
+  'brow-furrow',
+  'head-tilt',
+  'head-turn',
+  'nod',
+  'mouth-open',
+  'mouth-pucker',
+  'smile',
+  'jaw',
+  'blink-hold',
+  'wink-left',
+  'wink-right',
+  'squint',
+  'cheek-puff',
+  'finger-snap',
+]
+
+const VALID_ACTIONS: ActionKind[] = [
+  'click',
+  'double-click',
+  'right-click',
+  'select',
+  'scroll-down',
+  'scroll-up',
+  'next',
+  'previous',
+  'back',
+  'key',
+  'dictation',
+  'toggle-pointer',
+  'recenter-pointer',
+  'pause-gestures',
+  'launch-app',
+]
+
+const demoBaseline = Array(FEATURE_COUNT).fill(0.02)
+const demoPrototype = Array(FEATURE_COUNT).fill(0.02)
 demoPrototype[2] = 0.65 // browInnerUp
 demoPrototype[3] = 0.55 // browOuterUpLeft
 demoPrototype[4] = 0.55 // browOuterUpRight
 const demoWeights = computeFeatureWeights(demoPrototype, demoBaseline, 'eyebrow')
 
+// Head cursor is a deliberate opt-in: it moves the real OS pointer, so it must
+// never be armed by a default or by a leftover stored setting.
 export const DEFAULT_HEAD_POINTER: import('./types').HeadPointerConfig = {
-  enabled: true,
+  enabled: false,
   sensitivity: 1.4,
   deadzone: 0.008,
   smoothing: 0.55,
@@ -20,6 +64,57 @@ export const DEFAULT_HEAD_POINTER: import('./types').HeadPointerConfig = {
   invertY: false,
   dwellClick: false,
   dwellMs: 900,
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isValidVector(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length >= FEATURE_COUNT && value.every(isFiniteNumber)
+}
+
+/**
+ * Rebuilds a profile from persisted JSON, dropping anything that could not have
+ * come from this build (ghost records from renames, partial imports, stale
+ * vectors). A profile that fails validation is removed from storage on load so
+ * it can never fire an action again.
+ */
+function normalizeProfile(input: unknown): SwitchProfile | null {
+  if (!input || typeof input !== 'object') return null
+  const profile = input as Partial<SwitchProfile>
+  if (typeof profile.id !== 'string' || !profile.id) return null
+  if (typeof profile.name !== 'string') return null
+  if (!VALID_SIGNALS.includes(profile.signal as SignalKind)) return null
+  if (!VALID_ACTIONS.includes(profile.action as ActionKind)) return null
+  if (!isValidVector(profile.prototype)) return null
+
+  const mean = profile.baseline?.mean
+  if (!isValidVector(mean)) return null
+  const std = isValidVector(profile.baseline?.std) ? profile.baseline!.std : mean.map(() => 0.05)
+  if (!isFiniteNumber(profile.sensitivity) || !isFiniteNumber(profile.holdMs) || !isFiniteNumber(profile.cooldownMs)) {
+    return null
+  }
+
+  const weights = isValidVector(profile.weights) ? profile.weights : undefined
+  return {
+    id: profile.id,
+    name: profile.name,
+    signal: profile.signal as SignalKind,
+    action: profile.action as ActionKind,
+    key: typeof profile.key === 'string' ? profile.key : undefined,
+    targetAppId: typeof profile.targetAppId === 'string' ? profile.targetAppId : undefined,
+    sensitivity: clamp(profile.sensitivity),
+    holdMs: Math.max(0, Math.round(profile.holdMs)),
+    cooldownMs: Math.max(0, Math.round(profile.cooldownMs)),
+    prototype: profile.prototype,
+    baseline: { mean, std },
+    weights,
+    repetitions: isFiniteNumber(profile.repetitions) ? Math.max(1, Math.round(profile.repetitions)) : 3,
+    trainedAt: typeof profile.trainedAt === 'string' ? profile.trainedAt : new Date(0).toISOString(),
+    demo: profile.demo === true,
+    enabled: profile.enabled !== false,
+  }
 }
 
 export const demoProfile: SwitchProfile = {
@@ -40,45 +135,70 @@ export const demoProfile: SwitchProfile = {
 }
 
 export function loadProfiles(includeDemo = false): SwitchProfile[] {
+  let parsed: unknown = []
   try {
-    const parsed = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? '[]') as SwitchProfile[]
-    if (parsed.length) {
-      return parsed.map((p) => ({ ...p, enabled: p.enabled ?? true }))
-    }
+    parsed = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? '[]')
   } catch {
     // Recover to the empty local state if a previous import was incomplete.
   }
-  return includeDemo ? [demoProfile] : []
+
+  const cleaned: SwitchProfile[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(parsed)) {
+    for (const entry of parsed) {
+      const profile = normalizeProfile(entry)
+      if (!profile || seen.has(profile.id)) continue
+      seen.add(profile.id)
+      cleaned.push(profile)
+    }
+  }
+
+  const result = cleaned.length ? cleaned : includeDemo ? [demoProfile] : []
+  // Write the healed list back so a deleted or corrupt record cannot be
+  // resurrected by the next launch (or by a second window).
+  saveProfiles(result)
+  return result
 }
 
 export function saveProfiles(profiles: SwitchProfile[]): void {
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles))
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles))
+  } catch {
+    // Quota or privacy-mode failures must not break live switch detection.
+  }
 }
 
 export function loadSettings(): Settings {
   try {
-    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<Settings> | null
-    const rawProvider = stored?.speechProvider as string | undefined
+    const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as
+      | (Partial<Settings> & { version?: number })
+      | null
+    const legacy = (parsed?.version ?? 1) < SETTINGS_VERSION
+    const rawProvider = parsed?.speechProvider as string | undefined
     const speechProvider: Settings['speechProvider'] =
       rawProvider === 'whisper' || rawProvider === 'windows-voice-typing' || rawProvider === 'windows-speech' || rawProvider === 'browser-speech'
         ? rawProvider === 'windows-speech' ? 'whisper' : rawProvider
         : 'whisper'
     return {
-      activeProfileId: stored?.activeProfileId ?? null,
-      scanIntervalMs: stored?.scanIntervalMs ?? 2400,
-      browserSpeechFallback: stored?.browserSpeechFallback ?? false,
-      reducedMotion: stored?.reducedMotion ?? false,
-      hudMode: stored?.hudMode ?? 'studio',
+      activeProfileId: parsed?.activeProfileId ?? null,
+      scanIntervalMs: parsed?.scanIntervalMs ?? 2400,
+      browserSpeechFallback: parsed?.browserSpeechFallback ?? false,
+      reducedMotion: parsed?.reducedMotion ?? false,
+      hudMode: parsed?.hudMode ?? 'studio',
       speechProvider,
-      voiceMode: stored?.voiceMode === 'control' ? 'control' : 'dictation',
-      ollamaEnabled: stored?.ollamaEnabled ?? true,
-      ollamaModel: stored?.ollamaModel || 'qwen2.5:3b',
+      voiceMode: parsed?.voiceMode === 'control' ? 'control' : 'dictation',
+      ollamaEnabled: parsed?.ollamaEnabled ?? true,
+      ollamaModel: parsed?.ollamaModel || 'qwen2.5:3b',
       headPointer: {
         ...DEFAULT_HEAD_POINTER,
-        ...(stored?.headPointer ?? {}),
+        ...(parsed?.headPointer ?? {}),
+        // Version 1 wrote `enabled: true` from the default even when the user
+        // never turned the cursor on. Ignore that inherited value once; a real
+        // opt-in is written with version 2 and is honored from then on.
+        ...(legacy ? { enabled: false } : {}),
       },
       gesturesPaused: false,
-      fingerSnapEnabled: stored?.fingerSnapEnabled ?? false,
+      fingerSnapEnabled: parsed?.fingerSnapEnabled ?? false,
     }
   } catch {
     return {
@@ -99,7 +219,11 @@ export function loadSettings(): Settings {
 }
 
 export function saveSettings(settings: Settings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, version: SETTINGS_VERSION }))
+  } catch {
+    // Settings persistence is best-effort; live control must keep working.
+  }
 }
 
 export function exportProfiles(profiles: SwitchProfile[]): void {

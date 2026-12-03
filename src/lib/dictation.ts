@@ -77,6 +77,7 @@ export class DictationService {
   private voiceModeHandler: VoiceModeHandler | null = null
   private provider: Settings['speechProvider'] = 'whisper'
   private voiceMode: VoiceMode = 'dictation'
+  private modeOverride: VoiceMode | null = null
   private aiConfig = { enabled: true, model: 'qwen2.5:3b' }
   private currentVolume = 0
   private lastText = ''
@@ -106,6 +107,27 @@ export class DictationService {
 
   public getVoiceMode(): VoiceMode {
     return this.voiceMode
+  }
+
+  /**
+   * Temporary mode owned by the Win+Alt hold chord. It never touches the user's
+   * saved preference, so the next Ctrl+Win utterance is dictation again as soon
+   * as the control hold finishes.
+   */
+  public setModeOverride(mode: VoiceMode | null): void {
+    this.modeOverride = mode
+    // Deliberately does NOT call setDictationMode(): main.cjs already switched the
+    // worker for this hold. Echoing it back would be recorded as the user's saved
+    // mode, leaving the worker in Control after the hold and making the next
+    // Ctrl+Win utterance come back as a command (recognised, but never typed).
+  }
+
+  public getModeOverride(): VoiceMode | null {
+    return this.modeOverride
+  }
+
+  private get activeMode(): VoiceMode {
+    return this.modeOverride ?? this.voiceMode
   }
 
   public setAiConfig(enabled: boolean, model: string): void {
@@ -305,7 +327,7 @@ export class DictationService {
 
   public async start(): Promise<boolean> {
     if (desktopAvailable() && window.cuestaDesktop && this.provider !== 'browser-speech') {
-      window.cuestaDesktop.setDictationMode?.(this.voiceMode)
+      window.cuestaDesktop.setDictationMode?.(this.activeMode)
       const res = await window.cuestaDesktop.toggleDictation(this.provider)
       if (res.ok) {
         if (res.state === 'starting') {
@@ -314,7 +336,7 @@ export class DictationService {
           this.notify({ state: 'starting', text: this.lastText, volume: 0 })
         } else if (res.state === 'listening') {
           this.isListening = true
-          this.lastText = this.voiceMode === 'control' ? 'Control Mode listening…' : 'Dictation listening…'
+          this.lastText = this.activeMode === 'control' ? 'Control Mode listening…' : 'Dictation listening…'
           this.notify({ state: 'listening', text: this.lastText, volume: 0 })
         }
       } else if (res.reason) {
@@ -553,7 +575,7 @@ export class DictationService {
     // accumulate dictation text without pasting yet.
     // Commands are still processed immediately so "switch to control mode" works.
     if ((this.holdToTalk || this.holdPendingFlush) && !forceCommandCheck) {
-      const effectiveMode: VoiceMode = this.voiceMode
+      const effectiveMode: VoiceMode = this.activeMode
       if (effectiveMode === 'dictation') {
         this.holdTranscript += (this.holdTranscript ? ' ' : '') + trimmed
         this.notify({
@@ -567,7 +589,7 @@ export class DictationService {
       }
     }
 
-    const effectiveMode: VoiceMode = forceCommandCheck ? 'control' : this.voiceMode
+    const effectiveMode: VoiceMode = forceCommandCheck ? 'control' : this.activeMode
     try {
       const customApps = loadCustomApps()
       const intent = parseVoiceCommand(trimmed, customApps, effectiveMode)

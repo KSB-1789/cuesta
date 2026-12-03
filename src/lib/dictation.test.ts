@@ -345,4 +345,152 @@ describe('dictation service', () => {
     expect(mockRange.value).toBe('50')
     expect(pasteExternalText).toHaveBeenCalledWith('hello world ')
   })
+
+  it('runs Win+Alt utterances as commands without changing the saved mode', async () => {
+    ;(globalThis as any).document = { activeElement: null }
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: { isDesktop: true },
+    }
+    ;(globalThis as any).CustomEvent = function (name: string, detail: any) {
+      return { name, detail }
+    }
+
+    const service = new DictationService()
+    service.setAiConfig(false, '')
+    service.setVoiceMode('dictation')
+    const actions: string[] = []
+    service.setActionHandler((action) => actions.push(action))
+
+    service.setModeOverride('control')
+    expect(service.getModeOverride()).toBe('control')
+    // The saved preference is untouched, so Ctrl+Win stays plain dictation.
+    expect(service.getVoiceMode()).toBe('dictation')
+
+    await service.processFinalSpeech('scroll down', false)
+    expect(actions).toEqual(['scroll-down'])
+
+    service.setModeOverride(null)
+    expect(service.getModeOverride()).toBe(null)
+    expect(service.getVoiceMode()).toBe('dictation')
+  })
+
+  it('never echoes an override back as the saved desktop mode', () => {
+    const setDictationMode = vi.fn()
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: { isDesktop: true, setDictationMode },
+    }
+
+    const service = new DictationService()
+    service.setModeOverride('control')
+    // main.cjs already owns the worker mode for the hold. Echoing it back is what
+    // left the engine in Control and made the next dictation come back as a command.
+    expect(setDictationMode).not.toHaveBeenCalled()
+
+    service.setModeOverride(null)
+    expect(setDictationMode).not.toHaveBeenCalled()
+  })
+
+  it('pastes the next utterance after a Win+Alt control hold ends', async () => {
+    const pasteExternalText = vi.fn().mockResolvedValue({ ok: true })
+    ;(globalThis as any).document = { activeElement: null }
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: { isDesktop: true, pasteExternalText },
+    }
+    ;(globalThis as any).CustomEvent = function (name: string, detail: any) {
+      return { name, detail }
+    }
+
+    const service = new DictationService()
+    service.setAiConfig(false, '')
+    service.setVoiceMode('dictation')
+    const actions: string[] = []
+    service.setActionHandler((action) => actions.push(action))
+
+    // Control hold: the worker flags the phrase as a command.
+    service.setModeOverride('control')
+    service.syncDesktopStatus({
+      state: 'listening',
+      text: 'scroll down',
+      rawText: 'scroll down',
+      isFinal: true,
+      isCommand: true,
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(actions).toEqual(['scroll-down'])
+    expect(pasteExternalText).not.toHaveBeenCalled()
+
+    // Hold released: main.cjs clears the override.
+    service.setModeOverride(null)
+    service.syncDesktopStatus({ state: 'off', text: '' })
+
+    // Next Ctrl+Win utterance must be typed, not parsed as a command.
+    service.syncDesktopStatus({
+      state: 'listening',
+      text: 'hello there',
+      rawText: 'hello there',
+      isFinal: true,
+    })
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(pasteExternalText).toHaveBeenCalledWith('Hello there ')
+    expect(actions).toEqual(['scroll-down'])
+  })
+
+  it('keeps a late command flagged by the engine as a command after the hold ends', async () => {
+    const pasteExternalText = vi.fn().mockResolvedValue({ ok: true })
+    ;(globalThis as any).document = { activeElement: null }
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: { isDesktop: true, pasteExternalText },
+    }
+    ;(globalThis as any).CustomEvent = function (name: string, detail: any) {
+      return { name, detail }
+    }
+
+    const service = new DictationService()
+    service.setAiConfig(false, '')
+    service.setVoiceMode('dictation')
+    const actions: string[] = []
+    service.setActionHandler((action) => actions.push(action))
+
+    // Whisper outlives the 2s STOP join, so the CMD transcript can land after the
+    // engine already reported 'off' and cleared the override. The engine's own
+    // isCommand flag must still win over the now-dictation renderer mode.
+    service.setModeOverride('control')
+    service.setModeOverride(null)
+    service.syncDesktopStatus({
+      state: 'listening',
+      text: 'scroll down',
+      rawText: 'scroll down',
+      isFinal: true,
+      isCommand: true,
+    })
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(actions).toEqual(['scroll-down'])
+    expect(pasteExternalText).not.toHaveBeenCalled()
+  })
+
+  it('ignores command phrases in Dictation Mode when no override is active', async () => {
+    ;(globalThis as any).document = { activeElement: null }
+    ;(globalThis as any).window = {
+      dispatchEvent: vi.fn(),
+      cuestaDesktop: { isDesktop: true, pasteExternalText: vi.fn().mockResolvedValue({ ok: true }) },
+    }
+    ;(globalThis as any).CustomEvent = function (name: string, detail: any) {
+      return { name, detail }
+    }
+
+    const service = new DictationService()
+    service.setAiConfig(false, '')
+    service.setVoiceMode('dictation')
+    const actions: string[] = []
+    service.setActionHandler((action) => actions.push(action))
+
+    await service.processFinalSpeech('scroll down', false)
+    expect(actions).toEqual([])
+  })
 })
