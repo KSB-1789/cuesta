@@ -26,6 +26,8 @@ const path = require('path')
 const { spawn } = require('child_process')
 const fs = require('fs')
 
+const appIconPath = path.join(__dirname, '..', 'dist', 'icon-512.png')
+
 let mainWindow = null
 let hudWindow = null
 let dictationOverlay = null
@@ -72,6 +74,7 @@ function createWindow() {
     minHeight: 680,
     show: true,
     backgroundColor: '#0a0a0a',
+    icon: appIconPath,
     title: 'Cuesta — Hands-Free Control Layer',
     titleBarStyle: 'default',
     webPreferences: {
@@ -135,6 +138,7 @@ function createHudWindow() {
     skipTaskbar: true,
     alwaysOnTop: true,
     focusable: false,
+    icon: appIconPath,
     backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -342,6 +346,7 @@ dictationOverlay = createDictationOverlay({
   screen,
   rendererPath: path.join(__dirname, '..', 'dist', 'index.html'),
   preloadPath: path.join(__dirname, 'preload.cjs'),
+  iconPath: appIconPath,
   log,
 })
 
@@ -614,6 +619,7 @@ async function pickCustomExe() {
 }
 
 app.whenReady().then(() => {
+  if (isWindows) app.setAppUserModelId('com.cuesta.desktop')
   log(`starting Cuesta ${process.platform} ${process.arch}`)
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     const url = webContents.getURL()

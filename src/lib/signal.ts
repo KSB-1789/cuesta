@@ -3,7 +3,7 @@ import type { SignalKind, SwitchProfile } from './types'
 export const SIGNAL_FEATURE_INDICES: Record<SignalKind, number[]> = {
   eyebrow: [2, 3, 4], // browInnerUp, browOuterUpLeft, browOuterUpRight (isolated from browDown)
   'brow-furrow': [0, 1], // browDownLeft, browDownRight
-  'head-tilt': [54, 52], // headRoll, headYaw
+  'head-tilt': [54], // headRoll only; yaw belongs to head-turn and would cross-fire
   'head-turn': [52], // headYaw
   nod: [53], // headPitch
   'mouth-open': [24, 45, 46], // jawOpen, mouthStretchLeft, mouthStretchRight
@@ -16,6 +16,29 @@ export const SIGNAL_FEATURE_INDICES: Record<SignalKind, number[]> = {
   squint: [6, 7, 18, 19], // cheekSquintLeft/Right, eyeSquintLeft/Right
   'cheek-puff': [5], // cheekPuff
   'finger-snap': [], // detected via acoustic transient FFT
+}
+
+/**
+ * Auto-capture gate for the three-repetition trainer. Head pose is stored in
+ * radians divided by PI, so a 20-degree turn is only ~0.11. Using one flat gate
+ * for every signal made head tilt/turn/nod almost impossible to auto-register.
+ */
+export function autoPeakThreshold(signal: SignalKind): number {
+  switch (signal) {
+    case 'head-tilt':
+    case 'head-turn':
+    case 'nod':
+      return 0.06
+    case 'blink-hold':
+    case 'wink-left':
+    case 'wink-right':
+    case 'squint':
+      return 0.14
+    case 'finger-snap':
+      return 0.5
+    default:
+      return 0.12
+  }
 }
 
 export function averageVectors(vectors: number[][]): number[] {
@@ -258,7 +281,8 @@ export class MultiSwitchDetector {
   public setProfiles(profiles: SwitchProfile[]) {
     const nextMap = new Map()
     for (const prof of profiles) {
-      if (!prof.enabled) continue
+      // Treat a missing `enabled` flag as armed, matching the rest of the app.
+      if (prof.enabled === false) continue
       const existing = this.instances.get(prof.id)
       const weights =
         prof.weights ||
@@ -299,8 +323,10 @@ export class MultiSwitchDetector {
           )
         : 0
 
-      scores[id] = score
       const res = detector.update(score, now)
+      // Report the same smoothed value the detector actually gates on, so the
+      // HUD meter cannot cross the threshold while the switch stays silent.
+      scores[id] = canEvaluate ? res.score : 0
       activeStates[id] = canEvaluate && res.active
       if (canEvaluate && res.triggered) {
         triggeredProfiles.push(profile)
@@ -357,5 +383,10 @@ export class MovementPeakDetector {
     this.rising = false
     this.peakValue = 0
     this.peakVector = null
+  }
+
+  public setThreshold(threshold: number): void {
+    this.threshold = threshold
+    this.reset()
   }
 }

@@ -48,7 +48,7 @@ Instead of forcing users into rigid pre-programmed gestures ("open mouth wide to
 |---|---|---|
 | `Ctrl + Win` | Hold to talk: start on key-down, transcribe and paste on release | Global (modifier-only hook, desktop only) |
 | `Shift + Win` | Toggle Compact Floating HUD / Studio Workbench | Global (modifier-only low-level hook) |
-| `Alt + C` | Toggle Head Cursor Pilot / Recenter | Global desktop shortcut |
+| `Alt + C` | Recenter the enabled Head Cursor Pilot | Global desktop shortcut |
 | `Alt + P` | Pause / Resume all facial gesture switches | Global desktop shortcut |
 
 `Ctrl + Win` is hold-to-talk, not a latch. Keep both keys held through the full sentence and a short trailing pause, then release; a quick tap can capture only part of the phrase. In browser preview mode, use the on-screen microphone button instead.
@@ -82,7 +82,7 @@ Action Worker (desktop/action-worker.ps1) ───► Active Window Paste (Ctrl
 
 ### Requirements
 - **Operating System:** Windows 10 or Windows 11 (64-bit)
-- **Node.js:** v18.0.0 or higher
+- **Node.js:** v20.19.0 or v22.12.0+ (Vite and Electron require a current supported Node release)
 - **Python (optional):** v3.10 to v3.14 (64-bit) — only for the neural Whisper engine. Without it, Cuesta uses Windows Speech.
 - **Hardware:** Standard webcam and microphone
 
@@ -114,7 +114,7 @@ To build a standalone, single-executable portable installer:
 ```powershell
 npm run desktop:win
 ```
-The output executable will be created in `release/Cuesta-0.1.0-Windows.exe`.
+The output executable will be created in `dist/Cuesta-0.1.0-Windows.exe`.
 
 ---
 
@@ -124,6 +124,18 @@ You can also run the web interface directly for browser testing:
 npm run dev
 ```
 Open `http://localhost:5173/?demo` in Chrome or Edge (Web Speech API will be used in place of the native Windows workers).
+
+---
+
+## Demo Capture (Maintainers)
+The walkthrough video used for judging is generated locally rather than screen-recorded by hand. Generator sources live in `.demo/`; output lands in the gitignored `release/demo/` folder (`cuesta-demo.mp4`, `.srt`/`.vtt` captions, `thumbnail.jpg`):
+
+```powershell
+npm run dev         # in one shell
+npm run demo:video  # in another shell
+```
+
+Narration uses Windows SAPI (Microsoft Zira Desktop). The capture is a timed Chrome DevTools Protocol run with a fake camera; global hotkeys and native paste are represented with on-screen status pills and the browser scratchpad path rather than a live microphone recording.
 
 ---
 
@@ -153,30 +165,6 @@ Type checking and production bundle verification:
 npx tsc --noEmit
 npm run build
 ```
-
----
-
-## LaunchPad Hacks 2026 Submission Notes
-
-Cuesta was finished for [LaunchPad Hacks](https://launchpad-hacks.devpost.com/) (submission deadline December 4, 2026). What to show in a 2–3 minute demo:
-
-1. **Personal switch (40s):** calibrate a neutral face, teach a brow raise three times, then trigger the saved switch.
-2. **Dictation (40s):** hold `Ctrl+Win`, dictate a sentence with spoken punctuation, then release and show it pasted into Notepad.
-3. **Graceful fallback (30s):** open Settings and show the live speech engine, model, and Python status.
-4. **Control mode + HUD (30s):** say “open calculator” or “snap left”, then drop into the floating HUD with `Shift+Win`.
-
-### Demo video
-
-A locally generated walkthrough is in `release/demo/cuesta-demo.mp4`, with `cuesta-demo.srt` / `cuesta-demo.vtt` captions and `thumbnail.jpg`. `release/` is gitignored, so regenerate it after cloning:
-
-```powershell
-npm run dev        # in one shell
-npm run demo:video # in another shell
-```
-
-Narration uses Windows SAPI (Microsoft Zira Desktop). The capture is a timed Chrome DevTools Protocol run with a fake camera; global hotkeys and native paste are represented with on-screen status pills and the browser scratchpad path rather than a live microphone recording. Generator sources are in `.demo/`.
-
-Third-party work credited: MediaPipe Tasks Vision (Apache-2.0), faster-whisper/CTranslate2 (MIT), React, Vite, Electron, lucide-react, and the Windows UI Automation API. AI assistance was used for implementation and documentation; all product behavior is locally verifiable.
 
 ## Privacy & Security
 

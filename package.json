@@ -41,6 +41,7 @@
       "desktop/whisper-worker.py"
     ],
     "win": {
+      "icon": "images/cuesta_logo.ico",
       "target": [
         {
           "target": "portable",

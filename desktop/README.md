@@ -15,7 +15,6 @@ Cuesta for Windows is the primary product path. It is an Electron desktop app, n
   - back: Alt+Left
   - key press: the configured key
 - Toggles Windows Speech Recognition dictation with the exact **Ctrl+Win** chord, then pastes the recognized text into the foreground app.
-- Uses **Ctrl+Win+Space** to select the current highlighted item.
 
 ## Build a Windows app
 
@@ -26,7 +25,7 @@ npm install
 npm run desktop:win
 ```
 
-The portable executable is written to `release/Cuesta-0.1.0-Windows.exe`. It can be run without VS Code and without a local web server.
+The portable executable is written to `dist/Cuesta-0.1.0-Windows.exe`. It can be run without VS Code and without a local web server.
 
 For development:
 

@@ -714,7 +714,7 @@ export function StudioPage({
                       className="meter-bar-fill"
                       style={{ width: `${Math.min(100, Math.round(training.liveDeparture * 100))}%` }}
                     />
-                    <div className="meter-threshold-marker" style={{ left: '14%' }} title="Auto-peak trigger gate (14%)" />
+                    <div className="meter-threshold-marker" style={{ left: `${Math.round(training.autoPeakThreshold * 100)}%` }} title={`Auto-peak trigger gate (${Math.round(training.autoPeakThreshold * 100)}%)`} />
                   </div>
                 </div>
 

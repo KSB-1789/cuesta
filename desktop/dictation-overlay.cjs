@@ -5,7 +5,7 @@
  * taskbar while the user dictates into another application. It renders the live
  * input level and the streaming transcript, then fades out on its own.
  */
-function createDictationOverlay({ BrowserWindow, screen, rendererPath, preloadPath, log }) {
+function createDictationOverlay({ BrowserWindow, screen, rendererPath, preloadPath, iconPath, log }) {
   let win = null
   let hideTimer = null
 
@@ -34,6 +34,7 @@ function createDictationOverlay({ BrowserWindow, screen, rendererPath, preloadPa
       alwaysOnTop: true,
       focusable: false,
       fullscreenable: false,
+      icon: iconPath,
       backgroundColor: '#00000000',
       webPreferences: {
         preload: preloadPath,

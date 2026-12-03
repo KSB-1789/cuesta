@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ActionKind, SignalKind, SwitchProfile, TrainingStep, SensorMode } from './types'
-import { averageVectors, computeFeatureWeights, SIGNAL_FEATURE_INDICES, MovementPeakDetector } from './signal'
+import { averageVectors, autoPeakThreshold, computeFeatureWeights, SIGNAL_FEATURE_INDICES, MovementPeakDetector } from './signal'
 import { FingerSnapDetector } from './snap-detector'
 import { SIGNAL_DEFAULTS, signalLabels, simulatedFeatureFrame } from './vision'
 
@@ -34,6 +34,8 @@ export function useSwitchTraining({
 
   function setSignalKind(kind: SignalKind) {
     setSignalKindState(kind)
+    peakDetectorRef.current.setThreshold(autoPeakThreshold(kind))
+    setLiveDeparture(0)
     const defaults = SIGNAL_DEFAULTS[kind]
     if (defaults) {
       setSensitivity(defaults.sensitivity)
@@ -49,7 +51,7 @@ export function useSwitchTraining({
     mean: Array(55).fill(0.04),
     std: Array(55).fill(0.08),
   })
-  const peakDetectorRef = useRef(new MovementPeakDetector(0.14, 0.48))
+  const peakDetectorRef = useRef(new MovementPeakDetector(autoPeakThreshold('eyebrow'), 0.48))
   const [autoPeakNotice, setAutoPeakNotice] = useState('')
 
   const recordRepetitionRef = useRef<(customVector?: number[]) => void>(() => undefined)
@@ -111,12 +113,9 @@ export function useSwitchTraining({
       const delta = Math.abs((features[idx] ?? 0) - (baselineMean[idx] ?? 0))
       if (delta > maxDelta) maxDelta = delta
     }
-    if (maxDelta < 0.04 && features.length > 50) {
-      maxDelta = features.slice(0, 52).reduce((max, val, i) => {
-        const d = Math.abs(val - (baselineMean[i] ?? 0))
-        return d > max ? d : max
-      }, 0)
-    }
+    // Deliberately do NOT fall back to an all-feature scan. That fallback let a
+    // stray blink or smile become the prototype for a head-turn, which then
+    // never registered the movement the user actually trained.
 
     setLiveDeparture(Math.min(1, maxDelta))
     const res = peakDetectorRef.current.update(maxDelta, features)
@@ -263,6 +262,7 @@ export function useSwitchTraining({
     cooldownMs,
     savedProfileId,
     baselineRef,
+    autoPeakThreshold: autoPeakThreshold(signalKind),
     autoPeakNotice,
     liveDeparture,
     checkAutoPeak,

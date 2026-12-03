@@ -669,7 +669,7 @@ export class DictationService {
     } else if (allowExternalPaste && typeof window !== 'undefined' && desktopAvailable() && window.cuestaDesktop) {
       const payload = /[\s\n]$/.test(trimmed) ? trimmed : `${trimmed} `
       void window.cuestaDesktop.pasteExternalText(payload)
-      this.notify({ state: this.isListening ? 'listening' : 'done', text: `Typed: ${trimmed}`, isFinal: true })
+      this.notify({ state: this.isListening ? 'listening' : 'done', text: trimmed, isFinal: true })
     } else if (!isTextInput && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       const payload = /[\s\n]$/.test(trimmed) ? trimmed : `${trimmed} `
       void navigator.clipboard.writeText(payload).then(() => {

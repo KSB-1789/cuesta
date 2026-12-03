@@ -101,7 +101,9 @@ function StandaloneHudApp() {
           ? { ...prev.dictation, state: 'listening', volume: d.volume ?? 0 }
           : {
               state: d.state,
-              text: d.text || prev.dictation.text,
+              // A final 'off'/'done' event must clear the transcript. Keeping the
+              // previous text here leaves a stale "Typed: …" bar on screen.
+              text: d.state === 'off' || d.state === 'done' ? d.text || '' : d.text || prev.dictation.text,
               isInterim: d.isInterim,
               volume: d.volume ?? prev.dictation.volume,
               engine: prev.dictation.engine,
@@ -192,6 +194,9 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   const multiDetectorRef = useRef<MultiSwitchDetector>(new MultiSwitchDetector(profiles))
   const headPointerRef = useRef<HeadPointerEngine>(new HeadPointerEngine())
   const lastCursorUiSyncRef = useRef(0)
+  // Swallow the pose the user is still holding right after training or resume,
+  // otherwise the freshly armed switch fires immediately.
+  const suppressSwitchUntilRef = useRef(0)
 
   const settingsRef = useRef(settings)
   settingsRef.current = settings
@@ -205,6 +210,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     onSaveProfile: (profile) => {
       setProfiles((curr) => [profile, ...curr.filter((p) => !p.demo)])
       setSettings((curr) => ({ ...curr, activeProfileId: profile.id }))
+      suppressSwitchUntilRef.current = performance.now() + 900
     },
   })
   const trainingRef = useRef(training)
@@ -301,7 +307,6 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     })
     const unsub = dictationService.subscribe((payload) => {
       setDictationState(payload)
-      if (payload.text && payload.isFinal) showNotice(payload.text)
     })
     const unsubDesktopDictation = window.cuestaDesktop?.onDictationStatus((payload) => {
       dictationService.syncDesktopStatus(payload, true)
@@ -346,6 +351,18 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       unsubHoldToTalk?.()
     }
   }, [activeProfile])
+
+  // A finished dictation leaves its last transcript in the top ticker. Retire it
+  // after a short read window instead of leaving "Typed: …" on screen forever.
+  useEffect(() => {
+    if (!dictationState.text || (dictationState.state !== 'done' && dictationState.state !== 'off')) return
+    const timer = window.setTimeout(() => {
+      setDictationState((prev) =>
+        prev.state === 'done' || prev.state === 'off' ? { ...prev, text: '' } : prev
+      )
+    }, 3200)
+    return () => window.clearTimeout(timer)
+  }, [dictationState.state, dictationState.text])
 
   useEffect(() => () => {
     stopCameraStream(streamRef.current)
@@ -471,7 +488,11 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       setActiveStates(result.activeStates)
 
       const isCalibratingOrTraining = step === 'baseline' || step === 'signal' || step === 'verify'
-      if (!isCalibratingOrTraining && result.triggeredProfiles.length > 0) {
+      if (
+        !isCalibratingOrTraining &&
+        performance.now() >= suppressSwitchUntilRef.current &&
+        result.triggeredProfiles.length > 0
+      ) {
         for (const p of result.triggeredProfiles) {
           triggerActionRef.current(p.action, p.key, p.targetAppId, 'switch')
           showNotice(`Switch fired: ${p.name}`)
@@ -538,6 +559,8 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   function togglePauseGestures() {
     const next = !settingsRef.current.gesturesPaused
     setSettings((curr) => ({ ...curr, gesturesPaused: next }))
+    // Resuming while the user is already holding a pose should not fire a switch.
+    if (!next) suppressSwitchUntilRef.current = performance.now() + 700
     showNotice(next ? 'All gestures & head cursor paused (Alt+P to resume).' : 'Gestures resumed.')
   }
 
@@ -660,15 +683,26 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
 
     const effectiveKey = mappedKey || 'Enter'
     const effectiveApp = targetApp || 'microsoft-edge'
+
+    // Launch through the allowlisted registry only, and only once. The native
+    // worker would launch it a second time if this fell through.
+    if (action === 'launch-app') {
+      void launchDesktopApp(effectiveApp)
+      showNotice(`Launching: ${effectiveApp}`)
+      return
+    }
+
     void sendDesktopAction(action, effectiveKey, effectiveApp)
+
+    // Only mirror the action into this app when it actually owns focus. A
+    // background Cuesta window must not scroll or navigate itself while the
+    // user is working in another application.
+    const ownsFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : false
+    if (!ownsFocus) return
 
     if (action === 'scroll-down') window.scrollBy({ top: window.innerHeight * 0.7, behavior: 'smooth' })
     if (action === 'scroll-up') window.scrollBy({ top: -window.innerHeight * 0.7, behavior: 'smooth' })
     if (action === 'back') navigate('studio')
-    if (action === 'launch-app') {
-      void launchDesktopApp(effectiveApp)
-      showNotice(`Launching: ${effectiveApp}`)
-    }
   }
   triggerActionRef.current = triggerAction
 

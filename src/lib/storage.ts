@@ -77,7 +77,7 @@ export function loadSettings(): Settings {
         ...DEFAULT_HEAD_POINTER,
         ...(stored?.headPointer ?? {}),
       },
-      gesturesPaused: stored?.gesturesPaused ?? false,
+      gesturesPaused: false,
       fingerSnapEnabled: stored?.fingerSnapEnabled ?? false,
     }
   } catch {
