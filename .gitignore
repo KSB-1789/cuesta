@@ -50,11 +50,18 @@ scratch/
 .demo/frames/
 .demo/narration.wav
 .demo/timing.json
+.demo/*.mp4
+.demo/*.webm
+.demo/thumbnail.jpg
+.demo/*.srt
+.demo/*.vtt
 
 # Agent tooling harness and local machine state
 .agents/
 .freebuff/
 .hallmark/
+.impeccable/
+ecc-install.json
 
 # Project documentation is always tracked (including agent guidelines)
 !CLAUDE.md

@@ -129,15 +129,15 @@ export function HudTopBar({
           onClick={onToggleVoiceMode}
           title={
             voiceMode === 'dictation'
-              ? 'Dictation Mode — click to switch to Device Control'
-              : 'Device Control Mode — click to switch to Dictation'
+              ? 'Dictation Mode — Ctrl+Win to talk, Alt+Win to run a command'
+              : 'Device Control Mode — Alt+Win to command, Ctrl+Win to dictate'
           }
         >
           {voiceMode === 'control' ? <Terminal size={12} /> : <Mic size={12} />}
           <span>{voiceMode === 'control' ? 'Control' : 'Dictate'}</span>
         </button>
 
-        <div className="hotkey-pill" title="Press Ctrl+Win anywhere in Windows">
+        <div className="hotkey-pill" title="Ctrl+Win to dictate · Alt+Win to run a command">
           <HotkeyBadge keys={['Ctrl', 'Win']} active={isListening} />
           <button
             type="button"

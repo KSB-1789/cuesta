@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('cuestaDesktop', {
   runDeviceCommand: (command) => ipcRenderer.invoke('cuesta:device-cmd', { command }),
   toggleDictation: (provider) => ipcRenderer.invoke('cuesta:dictation:toggle', { provider }),
   setDictationMode: (mode) => ipcRenderer.send('cuesta:dictation:mode', { mode }),
+  getDictationUiState: () => ipcRenderer.invoke('cuesta:dictation:ui-state'),
   getSpeechStatus: () => ipcRenderer.invoke('cuesta:speech:status'),
   restartSpeechEngine: () => ipcRenderer.invoke('cuesta:speech:restart'),
   onSpeechStatus: (callback) => {
@@ -59,5 +60,10 @@ contextBridge.exposeInMainWorld('cuestaDesktop', {
     const handler = (_event, payload) => callback(payload)
     ipcRenderer.on('cuesta:dictation:hold', handler)
     return () => ipcRenderer.removeListener('cuesta:dictation:hold', handler)
+  },
+  onDictationModeOverride: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('cuesta:dictation:mode-override', handler)
+    return () => ipcRenderer.removeListener('cuesta:dictation:mode-override', handler)
   },
 })

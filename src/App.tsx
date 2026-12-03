@@ -132,6 +132,7 @@ function StandaloneHudApp() {
         armedCount={snapshot.armedCount}
         notice={snapshot.notice}
         isSeparateWindow
+        transcriptElsewhere
         onExpandStudio={() => window.cuestaDesktop?.sendHudCommand('expand-studio')}
         onToggleDictation={() => window.cuestaDesktop?.sendHudCommand('toggle-dictation')}
         onToggleVoiceMode={() => window.cuestaDesktop?.sendHudCommand('toggle-voice-mode')}
@@ -152,6 +153,9 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   })
 
   const [hudMode, setHudMode] = useState<'studio' | 'hud'>('studio')
+  // Non-null only while the Win+Alt control hold is in flight. It overrides the
+  // saved preference for the duration of one utterance, then clears itself.
+  const [voiceModeOverride, setVoiceModeOverride] = useState<VoiceMode | null>(null)
   const [profiles, setProfiles] = useState<SwitchProfile[]>(() => loadProfiles(initialDemoMode))
   const [settings, setSettings] = useState<Settings>(() => {
     const loaded = loadSettings()
@@ -160,12 +164,13 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       : loaded
   })
   const activeProfile = useMemo(
-    () => profiles.find((p) => p.id === settings.activeProfileId) ?? profiles[0] ?? null,
+    () => profiles.find((p) => p.id === settings.activeProfileId) ?? null,
     [profiles, settings.activeProfileId]
   )
   const [multiScores, setMultiScores] = useState<Record<string, number>>({})
   const [activeStates, setActiveStates] = useState<Record<string, boolean>>({})
   const armedCount = useMemo(() => profiles.filter((p) => p.enabled !== false).length, [profiles])
+  const voiceMode: VoiceMode = voiceModeOverride ?? settings.voiceMode
   const [notice, setNotice] = useState('')
 
   const [dictationState, setDictationState] = useState<{
@@ -224,6 +229,14 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     saveProfiles(profiles)
     multiDetectorRef.current.setProfiles(profiles)
   }, [profiles])
+
+  // A deleted switch must not stay "active" just because its id is still in
+  // settings. Clear the dangling id instead of silently promoting another one.
+  useEffect(() => {
+    if (settings.activeProfileId && !profiles.some((p) => p.id === settings.activeProfileId)) {
+      setSettings((curr) => ({ ...curr, activeProfileId: null }))
+    }
+  }, [profiles, settings.activeProfileId])
 
   useEffect(() => {
     saveSettings(settings)
@@ -310,6 +323,13 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     })
     const unsubDesktopDictation = window.cuestaDesktop?.onDictationStatus((payload) => {
       dictationService.syncDesktopStatus(payload, true)
+      // The engine ending a hold is the authoritative end of a Win+Alt override.
+      // Mirror it locally so a lost IPC event can never leave the renderer routing
+      // plain dictation through Control mode.
+      if (payload.state === 'off' || payload.state === 'error') {
+        dictationService.setModeOverride(null)
+        setVoiceModeOverride(null)
+      }
     })
     const unsubSpeechStatus = window.cuestaDesktop?.onSpeechStatus((status) => {
       dictationService.handleEngineStatus(status)
@@ -339,6 +359,11 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
         dictationService.stopHoldToTalk()
       }
     })
+    const unsubModeOverride = window.cuestaDesktop?.onDictationModeOverride?.((payload) => {
+      const mode = payload?.mode ?? null
+      dictationService.setModeOverride(mode)
+      setVoiceModeOverride(mode)
+    })
     return () => {
       dictationService.setActionHandler(null)
       dictationService.setVoiceModeHandler(null)
@@ -349,6 +374,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       unsubHudCmd?.()
       unsubShortcut?.()
       unsubHoldToTalk?.()
+      unsubModeOverride?.()
     }
   }, [activeProfile])
 
@@ -526,7 +552,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
       dictation: dictationState,
       notice,
       gesturesPaused: settings.gesturesPaused,
-      voiceMode: settings.voiceMode,
+      voiceMode,
       aiReady,
     })
   }, [
@@ -535,7 +561,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
     visionState,
     settings.headPointer,
     settings.gesturesPaused,
-    settings.voiceMode,
+    voiceMode,
     aiReady,
     cursorUi.dwellProgress,
     armedCount,
@@ -565,7 +591,11 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
   }
 
   function toggleVoiceMode(explicit?: VoiceMode) {
+    // Read from the ref so the HUD command closure never sees a stale mode.
     const next: VoiceMode = explicit ?? (settingsRef.current.voiceMode === 'dictation' ? 'control' : 'dictation')
+    // A manual choice cancels any Win+Alt override still in flight.
+    dictationService.setModeOverride(null)
+    setVoiceModeOverride(null)
     setSettings((curr) => ({ ...curr, voiceMode: next }))
     showNotice(next === 'control' ? 'Voice: Device Control Mode' : 'Voice: Dictation Mode')
   }
@@ -727,6 +757,13 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
         enabled: profile.enabled !== false,
       }))
       setProfiles((curr) => [...imported, ...curr.filter((p) => !imported.some((item) => item.id === p.id))])
+      // There is no implicit "first profile becomes active" fallback anymore,
+      // so an import must arm its first switch explicitly.
+      setSettings((curr) =>
+        curr.activeProfileId && imported.some((p) => p.id === curr.activeProfileId)
+          ? curr
+          : { ...curr, activeProfileId: imported[0]?.id ?? curr.activeProfileId }
+      )
       showNotice(`${imported.length} switch(es) imported.`)
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Import failed.')
@@ -762,7 +799,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
             cameraReady={cameraState === 'ready'}
             pointerEnabled={settings.headPointer.enabled}
             gesturesPaused={settings.gesturesPaused}
-            voiceMode={settings.voiceMode}
+            voiceMode={voiceMode}
             dictationState={dictationState}
             armedCount={armedCount}
             notice={notice}
@@ -798,7 +835,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
               dictationState={dictationState}
               pointerEnabled={settings.headPointer.enabled}
               gesturesPaused={settings.gesturesPaused}
-              voiceMode={settings.voiceMode}
+              voiceMode={voiceMode}
               aiReady={aiReady && settings.ollamaEnabled}
               armedCount={armedCount}
               onToggleCompact={() => void toggleHudMode()}
@@ -844,7 +881,7 @@ function StudioApp({ initialDemoMode }: { initialDemoMode: boolean }) {
                   onTriggerAction={(act) => triggerAction(act, undefined, undefined, 'manual')}
                   dictationState={dictationState}
                   pointerEnabled={settings.headPointer.enabled}
-                  voiceMode={settings.voiceMode}
+                  voiceMode={voiceMode}
                   scanIntervalMs={settings.scanIntervalMs}
                   onToggleVoiceMode={toggleVoiceMode}
                   onTogglePointer={togglePointer}

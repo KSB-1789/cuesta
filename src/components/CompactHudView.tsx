@@ -27,6 +27,12 @@ interface CompactHudViewProps {
   armedCount?: number
   notice?: string
   isSeparateWindow?: boolean
+  /**
+   * True when the floating dictation pill owns the transcript. The pill then
+   * stays a transport control (start/stop + level) and never repeats the words,
+   * so there is exactly one surface reading out speech at a time.
+   */
+  transcriptElsewhere?: boolean
   onExpandStudio: () => void
   onToggleDictation: () => void
   onToggleVoiceMode?: () => void
@@ -49,6 +55,7 @@ export function CompactHudView({
   armedCount = 0,
   notice = '',
   isSeparateWindow = false,
+  transcriptElsewhere = false,
   onExpandStudio,
   onToggleDictation,
   onToggleVoiceMode,
@@ -67,7 +74,16 @@ export function CompactHudView({
     ? 'Gestures Paused'
     : activeLabel || (armedCount > 1 ? `${armedCount} Armed` : (activeProfile?.name ?? 'Standby'))
 
-  const showDrawer = Boolean(((isListening || isStarting) && dictationState.text) || notice || dictationState.state === 'error')
+  const isErrored = dictationState.state === 'error'
+  // The pill narrates speech only when it is the sole dictation surface (browser
+  // preview). On desktop the floating dictation pill owns the words, so this pill
+  // stays a transport control and points at the surface that has the transcript.
+  const showTranscriptRow =
+    !transcriptElsewhere && (isListening || isStarting || isErrored) && Boolean(dictationState.text)
+  const showLinkedRow = transcriptElsewhere && (isListening || isStarting)
+  const showDrawer = Boolean(
+    showTranscriptRow || showLinkedRow || notice || (isErrored && !transcriptElsewhere)
+  )
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null)
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
@@ -100,9 +116,9 @@ export function CompactHudView({
   return (
     <div className="compact-hud-stack">
       <div
-        className={`compact-hud-widget ${isListening ? 'hud-listening' : ''} ${isTriggered ? 'hud-triggered' : ''} ${
-          gesturesPaused ? 'hud-paused' : ''
-        }`}
+        className={`compact-hud-widget ${isListening ? 'hud-listening' : ''} ${
+          isListening && voiceMode === 'control' ? 'hud-control' : ''
+        } ${isTriggered ? 'hud-triggered' : ''} ${gesturesPaused ? 'hud-paused' : ''}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -185,7 +201,13 @@ export function CompactHudView({
           type="button"
           className={`hud-dictation-btn ${isListening ? 'listening' : ''}`}
           onClick={onToggleDictation}
-          title={`Toggle ${voiceMode === 'control' ? 'Control' : 'Dictation'} (Ctrl + Win)`}
+          title={
+            isListening
+              ? 'Stop listening'
+              : voiceMode === 'control'
+                ? 'Start Control Mode — say "open calculator" (Alt + Win)'
+                : 'Start Dictation (Ctrl + Win)'
+          }
         >
           {isListening || isStarting ? <VoiceWaveform active volume={dictationState.volume} /> : <Mic size={12} />}
           <span>{isStarting ? 'Load…' : isListening ? 'Stop' : voiceMode === 'control' ? 'Cmd' : 'Dictate'}</span>
@@ -215,14 +237,26 @@ export function CompactHudView({
 
       {showDrawer && (
         <div className="hud-live-drawer" role="status">
-          {(isListening || isStarting || dictationState.state === 'error') && dictationState.text && (
+          {showTranscriptRow && (
             <div className="hud-drawer-row">
               <span className={`status-lamp ${isListening ? 'active' : ''}`} />
               <span className="hud-drawer-tag">
-                {isStarting ? 'LOAD' : dictationState.state === 'error' ? 'ERR' : voiceMode === 'control' ? 'CTRL' : 'DICT'}
+                {isStarting ? 'LOAD' : isErrored ? 'ERR' : voiceMode === 'control' ? 'CTRL' : 'DICT'}
               </span>
               <span className="hud-drawer-text">{dictationState.text}</span>
               <span className="hud-drawer-engine">{engineLabel}</span>
+            </div>
+          )}
+          {showLinkedRow && (
+            <div className="hud-drawer-row is-linked">
+              <span className="status-lamp active" />
+              <span className="hud-drawer-tag">{voiceMode === 'control' ? 'CTRL' : 'DICT'}</span>
+              <span className="hud-drawer-text text-muted">
+                {voiceMode === 'control'
+                  ? 'Running commands in the dictation pill below'
+                  : 'Words appear in the dictation pill below'}
+              </span>
+              <span className="hud-drawer-engine">LIVE</span>
             </div>
           )}
           {notice && (!isListening || !notice.startsWith('Dictated:')) && (

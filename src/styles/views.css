@@ -257,6 +257,13 @@
   transition-duration: 150ms;
 }
 .compact-hud-widget.hud-listening { border-color: var(--signal-coral-border); }
+/* Win+Alt commands use the blue control accent so the pill never reads as dictation. */
+.compact-hud-widget.hud-control { border-color: var(--signal-blue-border); }
+.compact-hud-widget.hud-control .hud-dictation-btn.listening {
+  background: var(--signal-blue-dim);
+  color: var(--signal-blue);
+  border-color: var(--signal-blue-border);
+}
 .compact-hud-widget.hud-triggered { border-color: var(--signal-emerald-border-strong); }
 .compact-hud-widget.hud-paused { border-color: var(--signal-coral-border); }
 
@@ -405,6 +412,10 @@
   flex-shrink: 0;
 }
 .hud-drawer-tag.is-event { color: var(--signal-blue); }
+.hud-drawer-row.is-linked .hud-drawer-text {
+  font-style: italic;
+  font-size: 11.5px;
+}
 .hud-drawer-text {
   color: var(--color-primary);
   overflow: hidden;

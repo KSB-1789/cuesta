@@ -242,7 +242,12 @@ class WhisperHost:
         peak = float(np.max(np.abs(chunk)))
         return rms >= self.rms_threshold or peak >= self.peak_threshold
 
-    def _transcribe_audio(self, audio_data: np.ndarray):
+    def _transcribe_audio(self, audio_data: np.ndarray, mode: str = None):
+        # The mode is snapshotted when the utterance is captured, never read after
+        # the model returns. Whisper routinely outlives the 2s STOP join, so a
+        # late mode change (releasing a Win+Alt command hold) used to reclassify a
+        # finished command as dictation text, or vice versa.
+        spoken_mode = mode or self.current_mode
         if len(audio_data) < int(SAMPLE_RATE * 0.2):
             return
 
@@ -283,8 +288,7 @@ class WhisperHost:
             if looks_like_hallucination(cleaned):
                 return
 
-            lower = cleaned.lower()
-            is_control = self.current_mode == "control"
+            is_control = spoken_mode == "control"
             if is_control:
                 emit("CMD_B64:" + to_b64(cleaned))
             else:
@@ -298,6 +302,8 @@ class WhisperHost:
         accumulated_chunks = []
         silence_count = 0
         last_level_time = time.time()
+        # Freeze the mode the moment speech starts; see _transcribe_audio.
+        utterance_mode = self.current_mode
 
         while True:
             stopping = self.stop_event.is_set()
@@ -328,6 +334,7 @@ class WhisperHost:
                 self._calibrate_noise(chunk)
                 if has_speech:
                     state = "SPEAKING"
+                    utterance_mode = self.current_mode
                     accumulated_chunks = list(pre_roll)
                     accumulated_chunks.append(chunk)
                     silence_count = 0
@@ -357,12 +364,12 @@ class WhisperHost:
                     silence_count = 0
                     state = "IDLE"
                     pre_roll = []
-                    self._transcribe_audio(audio_to_transcribe)
+                    self._transcribe_audio(audio_to_transcribe, utterance_mode)
 
         # Flush speech still buffered when listening stops
         if state == "SPEAKING" and len(accumulated_chunks) >= MIN_SPEECH_CHUNKS:
             try:
-                self._transcribe_audio(np.concatenate(accumulated_chunks, axis=0))
+                self._transcribe_audio(np.concatenate(accumulated_chunks, axis=0), utterance_mode)
             except Exception:
                 pass
 

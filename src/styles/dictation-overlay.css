@@ -137,6 +137,19 @@ html.dictation-overlay-mode #root {
   text-transform: none;
 }
 
+.dictation-hint-dot { color: var(--color-text-muted); opacity: 0.6; }
+
+/* Win+Alt runs commands, so the pill shifts from emerald speech to blue control. */
+.dictation-pill.is-control { border-color: var(--signal-blue-border); }
+.dictation-pill.is-control .dictation-status { color: var(--signal-blue); }
+.dictation-pill.is-control .dictation-orb {
+  color: var(--signal-blue);
+  background: var(--signal-blue-dim);
+  border-color: var(--signal-blue-border);
+}
+.dictation-pill.is-control .dictation-orb-ring { border-color: var(--signal-blue-border); }
+.dictation-pill.is-control .dictation-bar { background: var(--signal-blue); }
+
 .dictation-transcript {
   display: -webkit-box;
   -webkit-line-clamp: 2;

@@ -17,13 +17,14 @@ Instead of forcing users into rigid pre-programmed gestures ("open mouth wide to
 - **Continuous Fluid Dictation:** Captures uncompressed 16 kHz mono audio via `sounddevice`, with an adaptive noise-floor gate, a 200 ms pre-roll ring buffer, and peak normalization toward 0.85 so quiet microphones still feed a healthy signal to Whisper.
 - **Natural Spoken Punctuation:** Automatically formats spoken punctuation commands (`"period"`, `"comma"`, `"question mark"`, `"new line"`, `"new paragraph"`), strips hesitation fillers (`"um"`, `"uh"`), and enforces sentence capitalization.
 - **Foreground Paste:** Pastes the finished transcript into the window you were typing in via `Ctrl+V`. The transcript replaces the clipboard contents; Cuesta does not restore the previous clipboard value.
+- **One Dictation Surface:** A phrase is only ever printed once. The floating dictation pill owns the transcript for the utterance, while the compact HUD pill mirrors transport state and points at it.
 - **Optional Local LLM Post-Processing:** Optionally routes utterances through a local Ollama instance (`qwen2.5:3b`) for context-aware grammar refinement and punctuation without internet access.
 
 ### 2. Device Control & Windows UI Automation
 - **Spoken Window Management:** Hands-free window snapping (`"snap left"`, `"snap right"`), task switching (`"switch window"`), minimizing, maximizing, closing, and desktop toggling.
 - **UI Element Targeting:** Connects to Windows `UIAutomationClient` to query visible interactive controls (buttons, links, text fields) on the foreground window. Speak `"click Submit"`, `"click Save"`, or `"click Cancel"` to trigger controls by visible text.
 - **Strictly Allowlisted App Launcher:** Safely launch approved Windows executables (`"open edge"`, `"launch notepad"`, `"open calculator"`, `"open code"`, `"open spotify"`) or verified custom local `.exe` paths without arbitrary shell text execution.
-- **Dictation vs. Control Separation:** Clear mode isolation prevents dictating words (such as `"calculator"`) from accidentally launching applications.
+- **Dictation vs. Control Separation:** Clear mode isolation prevents dictating words (such as `"calculator"`) from accidentally launching applications. `Alt + Win` temporarily forces Control for one utterance without touching your saved mode, so the next `Ctrl + Win` is plain dictation again.
 
 ### 3. Personalized Facial Switch Studio
 - **Local In-Memory Vision:** Self-hosted MediaPipe Face Landmarker WebAssembly executes in volatile memory. No video frames are ever recorded, cached, or transmitted over the network.
@@ -32,6 +33,7 @@ Instead of forcing users into rigid pre-programmed gestures ("open mouth wide to
 - **Bilateral Symmetry & Hysteresis:** Isolated left/right wink detection, noise floor gating, and configurable hold/cooldown timers eliminate accidental triggers from breathing or involuntary micro-expressions.
 
 ### 4. Head Cursor Pilot
+- **Explicit Opt-In:** The pilot is off by default and only starts when you turn it on in Settings. Saved settings from older builds that never opted in are migrated to off, so it never steers the cursor by surprise.
 - **Proportional Head Tracking:** Smooth nose-tip coordinate tracking with exponential smoothing (EMA) and configurable deadzones for stable, jitter-free cursor steering.
 - **Dwell Clicking:** Trigger clicks automatically by holding the cursor over a target, featuring an obsidian progress ring.
 - **Instant Recenter:** Recenter cursor instantly via hotkey (`Alt+C`) or spoken command (`"recenter cursor"`).
@@ -47,11 +49,12 @@ Instead of forcing users into rigid pre-programmed gestures ("open mouth wide to
 | Hotkey | Action | Scope |
 |---|---|---|
 | `Ctrl + Win` | Hold to talk: start on key-down, transcribe and paste on release | Global (modifier-only hook, desktop only) |
+| `Alt + Win` | Hold to command: forces Device Control for that utterance ("open calculator", "snap left") without changing your saved mode | Global (modifier-only hook, desktop only) |
 | `Shift + Win` | Toggle Compact Floating HUD / Studio Workbench | Global (modifier-only low-level hook) |
 | `Alt + C` | Recenter the enabled Head Cursor Pilot | Global desktop shortcut |
 | `Alt + P` | Pause / Resume all facial gesture switches | Global desktop shortcut |
 
-`Ctrl + Win` is hold-to-talk, not a latch. Keep both keys held through the full sentence and a short trailing pause, then release; a quick tap can capture only part of the phrase. In browser preview mode, use the on-screen microphone button instead.
+`Ctrl + Win` is hold-to-talk, not a latch. Keep both keys held through the full sentence and a short trailing pause, then release; a quick tap can capture only part of the phrase. `Alt + Win` is its command twin: it runs the phrase instead of typing it, then hands the next `Ctrl + Win` back to plain dictation. In browser preview mode, use the on-screen microphone button instead.
 
 ---
 
@@ -151,7 +154,8 @@ Narration uses Windows SAPI (Microsoft Zira Desktop). The capture is a timed Chr
 | First `Ctrl+Win` shows “Loading Whisper model…” for several seconds | First-run model download | Wait once; later launches load from the local cache |
 | Nothing is transcribed and the meter stays at zero | Windows default microphone is muted or wrong | Set the correct input device in Windows Sound settings, then restart Cuesta |
 | Text lands in the wrong place | The target window lost focus | Click the target field before speaking; Cuesta captures and refocuses that window on key-down |
-| Commands like “open notepad” do nothing | Voice Mode is set to Dictation | Switch to **Control** mode in the top bar or the HUD |
+| Commands like “open notepad” do nothing | Voice Mode is set to Dictation | Switch to **Control** mode in the top bar or the HUD, or hold `Alt + Win` for that one utterance |
+| While dictating, keystrokes behave like `Win` shortcuts or the Start menu opens | A legacy hook hid the Win key-up without hiding the key-down, leaving Windows convinced Win is held | Update to the current build, which hides and restores each key as a matched pair; if Win is already stuck, tap physical `Win` once |
 
 ## Testing & Quality Assurance
 The codebase includes a comprehensive Vitest unit test suite covering signal detection, head pointer mathematics, app registry intent parsing, dictation formatting, and settings migration:
@@ -169,7 +173,7 @@ npm run build
 ## Privacy & Security
 
 - **Zero Cloud Video/Audio Ingestion:** All video frames are processed exclusively inside local WebAssembly memory and discarded immediately after blendshape extraction. Audio is processed locally by the resident Python Whisper process, or by Windows Speech when the neural engine is unavailable.
-- **No Keystroke Logging:** The low-level keyboard hook monitors specifically for modifier chords (`Ctrl+Win` and `Shift+Win`) without intercepting or capturing standard alphanumeric typing.
+- **No Keystroke Logging:** The low-level keyboard hook monitors specifically for modifier chords (`Ctrl+Win`, `Alt+Win`, and `Shift+Win`) without intercepting or capturing standard alphanumeric typing, and hands every hidden key back to Windows in matched down/up pairs so no modifier is left stuck.
 - **Sandboxed Execution:** Application launching is restricted to approved, validated Windows binaries or user-selected local paths with strict path sanitization. Arbitrary shell command strings are prohibited.
 - **Portability:** Profiles and switch weights are saved locally in the browser's `localStorage` and can be exported/imported as standard JSON.
 

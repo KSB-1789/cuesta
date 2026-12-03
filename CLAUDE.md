@@ -22,7 +22,8 @@ Desktop accessibility tool enabling personal hands-free switch control, global d
 3. **Design & UX (HeyClicky / Cluely Inspired):**
    - Palette: Obsidian black (`#07090c`), frosted acrylic surfaces (`rgba(18, 24, 34, 0.72)`), Signal Emerald (`#22e584`), and Dictation Cyan (`#00f0ff`).
    - Supports two window modes: Full Studio (`1240x860`) and Compact Floating HUD dock (`420x130`).
-   - Physical key chords: `<kbd>Ctrl</kbd> + <kbd>Win</kbd>` (Dictation) and `<kbd>Shift</kbd> + <kbd>Win</kbd>` (Reveal / HUD).
+   - Physical key chords: `<kbd>Ctrl</kbd> + <kbd>Win</kbd>` (Dictation), `<kbd>Alt</kbd> + <kbd>Win</kbd>` (Control hold — commands only), and `<kbd>Shift</kbd> + <kbd>Win</kbd>` (Reveal / HUD).
+   - One dictation surface at a time: the floating dictation pill owns the transcript, the compact HUD pill only shows transport state and points at it.
 4. **File Ceilings:**
    - Keep files under 400 lines (strict 800-line soft ceiling).
    - Functions under 50 lines with single responsibilities.
