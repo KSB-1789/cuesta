@@ -149,6 +149,12 @@ public static class CuestaKeyboardHook {
     }
 
     public static void Run() {
+        // Exit when the parent Electron process closes our stdin pipe (normal quit
+        // or crash) so the hook never stays alive as an orphan in the background.
+        System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+            try { while (Console.In.ReadLine() != null) { } } catch { }
+            try { System.Windows.Forms.Application.Exit(); } catch { }
+        });
         using (Process current = Process.GetCurrentProcess())
         using (ProcessModule module = current.MainModule) {
             hook = SetWindowsHookEx(WH_KEYBOARD_LL, callback, GetModuleHandle(module.ModuleName), 0);

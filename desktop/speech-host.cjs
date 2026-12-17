@@ -671,8 +671,16 @@ function restartSpeechEngine() {
       if (!speechWorkerProcess) return
       speechWorkerReplacing = true
       safeWrite(speechWorkerProcess, 'QUIT\n')
-      try { speechWorkerProcess.kill() } catch {}
+      const child = speechWorkerProcess
       speechWorkerProcess = null
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          const tk = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+          tk.on('error', () => {})
+          return
+        }
+        child.kill()
+      } catch {}
     },
   }
 }

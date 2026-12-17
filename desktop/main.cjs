@@ -34,6 +34,7 @@ let dictationOverlay = null
 let chordProcess = null
 let actionWorkerProcess = null
 let currentHudMode = 'studio'
+let shuttingDown = false
 let currentDictationMode = 'dictation'
 let currentDictationProvider = 'whisper'
 // Set only while a Win+Alt hold is in flight; forces Device Control parsing so a
@@ -117,8 +118,11 @@ function createWindow() {
   mainWindow.loadFile(indexPath, { query: { desktop: '1' } })
   mainWindow.on('closed', () => {
     log('mainWindow closed')
-    if (hudWindow && !hudWindow.isDestroyed()) hudWindow.close()
     mainWindow = null
+    if (hudWindow && !hudWindow.isDestroyed()) hudWindow.close()
+    dictationOverlay?.destroy()
+    // Hidden HUD and overlay windows must not keep the process alive.
+    app.quit()
   })
 }
 
@@ -893,15 +897,38 @@ app.whenReady().then(() => {
   })
 })
 
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll()
-  speechHost.shutdown()
-  dictationOverlay?.destroy()
+function killProcessTree(child) {
+  if (!child) return
+  try {
+    if (isWindows && child.pid) {
+      const tk = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      tk.on('error', () => {})
+      return
+    }
+    child.kill()
+  } catch {}
+}
+
+function shutdownBackend() {
+  if (shuttingDown) return
+  shuttingDown = true
+  log('shutting down backend workers')
+  try { globalShortcut.unregisterAll() } catch {}
+  try { speechHost.shutdown() } catch {}
+  try { dictationOverlay?.destroy() } catch {}
   if (actionWorkerProcess) {
     try { actionWorkerProcess.stdin.write('QUIT\n') } catch {}
-    actionWorkerProcess.kill()
+    killProcessTree(actionWorkerProcess)
+    actionWorkerProcess = null
   }
-  if (chordProcess) chordProcess.kill()
+  if (chordProcess) {
+    killProcessTree(chordProcess)
+    chordProcess = null
+  }
+}
+
+app.on('will-quit', () => {
+  shutdownBackend()
 })
 
 process.on('uncaughtException', (error) => {
