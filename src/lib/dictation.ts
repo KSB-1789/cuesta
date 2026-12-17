@@ -96,12 +96,15 @@ export class DictationService {
 
   public setProvider(provider: Settings['speechProvider']): void {
     this.provider = provider
+    if (typeof window !== 'undefined') {
+      window.cuestaDesktop?.setDictationMode?.(this.activeMode, provider)
+    }
   }
 
   public setVoiceMode(mode: VoiceMode): void {
     this.voiceMode = mode
     if (typeof window !== 'undefined') {
-      window.cuestaDesktop?.setDictationMode?.(mode)
+      window.cuestaDesktop?.setDictationMode?.(mode, this.provider)
     }
   }
 
@@ -283,7 +286,19 @@ export class DictationService {
     // 'off' and 'error' end the active session.
     if (payload.state === 'off' || payload.state === 'error') {
       this.isListening = false
-    } else if (payload.state === 'listening' || payload.state === 'starting') {
+    }
+    if (payload.state === 'error') {
+      // A failed hold must not leave a pending flush timer that would later
+      // transcribe/paste stale partial text.
+      this.holdToTalk = false
+      this.holdPendingFlush = false
+      this.holdTranscript = ''
+      if (this.holdFlushTimer) {
+        clearTimeout(this.holdFlushTimer)
+        this.holdFlushTimer = null
+      }
+    }
+    if (payload.state === 'listening' || payload.state === 'starting') {
       this.isListening = true
     }
 
@@ -327,7 +342,7 @@ export class DictationService {
 
   public async start(): Promise<boolean> {
     if (desktopAvailable() && window.cuestaDesktop && this.provider !== 'browser-speech') {
-      window.cuestaDesktop.setDictationMode?.(this.activeMode)
+      window.cuestaDesktop.setDictationMode?.(this.activeMode, this.provider)
       const res = await window.cuestaDesktop.toggleDictation(this.provider)
       if (res.ok) {
         if (res.state === 'starting') {

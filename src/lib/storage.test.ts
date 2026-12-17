@@ -46,12 +46,12 @@ describe('persisted switch storage', () => {
     expect(settings.headPointer.enabled).toBe(false)
   })
 
-  it('keeps a version 2 opt-in after reload', () => {
+  it('keeps a versioned opt-in after reload', () => {
     const store = installStorage()
     const settings = loadSettings()
     saveSettings({ ...settings, headPointer: { ...settings.headPointer, enabled: true } })
 
-    expect(JSON.parse(store['cuesta:settings:v1']).version).toBe(2)
+    expect(JSON.parse(store['cuesta:settings:v1']).version).toBe(3)
     expect(loadSettings().headPointer.enabled).toBe(true)
   })
 

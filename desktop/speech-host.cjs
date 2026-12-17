@@ -1,4 +1,8 @@
 const { spawn } = require('child_process')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { DEFAULT_GROQ_MODEL, transcribeWithGroq, cleanTranscriptWithGroq } = require('./groq-api.cjs')
 
 // Resolved once per launch so the worker and the status probe agree.
 const DEFAULT_WHISPER_MODEL = process.env.CUESTA_WHISPER_MODEL || 'small.en'
@@ -9,7 +13,7 @@ const DEFAULT_WHISPER_LANGUAGE = process.env.CUESTA_WHISPER_LANGUAGE || 'en'
  * the automatic fallback. Exposes status so the renderer can explain what is
  * actually running instead of guessing.
  */
-function createSpeechHost({ isWindows, powershell, getWorkerPath, broadcast, log, sendToWorker, onDictationStatus }) {
+function createSpeechHost({ isWindows, powershell, getWorkerPath, broadcast, log, sendToWorker, onDictationStatus, getGroqConfig }) {
   // Every dictation event goes through here so the host can also drive the
   // floating overlay, not just the renderer windows.
   function pushDictation(payload) {
@@ -29,6 +33,10 @@ function createSpeechHost({ isWindows, powershell, getWorkerPath, broadcast, log
   let speechFallbackReason = ''
   let speechProbeCache = null
   let currentVoiceMode = 'dictation'
+  let groqConfig = { apiKey: '', model: DEFAULT_GROQ_MODEL, language: DEFAULT_WHISPER_LANGUAGE }
+  let groqRecordPath = ''
+  let groqPending = 0
+  let pendingSpeechStop = false
   let speechStatus = {
     engine: 'whisper',
     state: 'idle',
@@ -41,6 +49,16 @@ function createSpeechHost({ isWindows, powershell, getWorkerPath, broadcast, log
 function setSpeechStatus(patch) {
   speechStatus = { ...speechStatus, ...patch }
   broadcast('cuesta:speech:status', speechStatus)
+}
+
+function safeWrite(child, line) {
+  if (!child || !child.stdin || child.killed || child.stdin.destroyed) return false
+  try {
+    child.stdin.write(line)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -92,19 +110,34 @@ function fallbackToWindowsSpeech(reason) {
   speechFallbackAttempted = true
   speechFallbackReason = reason
   const shouldStart = pendingSpeechStart || isSpeechListening
-  log(`whisper unavailable, falling back to Windows Speech: ${reason}`)
+  log(`speech fallback to Windows Speech: ${reason}`)
   isSpeechListening = false
   startSpeechWorker('windows-speech', shouldStart)
   setSpeechStatus({
     fallback: true,
-    detail: `Windows Speech is active. Whisper unavailable: ${reason}`,
+    detail: `Windows Speech is active. Previous engine unavailable: ${reason}`,
   })
+}
+
+async function resolveGroqConfig() {
+  try {
+    const cfg = getGroqConfig ? await getGroqConfig() : {}
+    groqConfig = {
+      apiKey: String(cfg?.apiKey || '').trim(),
+      model: String(cfg?.model || DEFAULT_GROQ_MODEL).trim() || DEFAULT_GROQ_MODEL,
+      language: String(cfg?.language || DEFAULT_WHISPER_LANGUAGE).trim() || DEFAULT_WHISPER_LANGUAGE,
+    }
+  } catch {
+    groqConfig = { apiKey: '', model: DEFAULT_GROQ_MODEL, language: DEFAULT_WHISPER_LANGUAGE }
+  }
+  return groqConfig
 }
 
 function startSpeechWorker(provider = 'whisper', autoStart = false) {
   if (!isWindows) return
   const isLegacySapi = provider === 'windows-speech'
-  const targetEngine = isLegacySapi ? 'windows-speech' : 'whisper'
+  const isGroq = provider === 'groq'
+  const targetEngine = isGroq ? 'groq' : isLegacySapi ? 'windows-speech' : 'whisper'
 
   if (speechWorkerProcess && currentSpeechEngine === targetEngine && !speechWorkerProcess.killed) {
     pendingSpeechStart = pendingSpeechStart || Boolean(autoStart)
@@ -112,31 +145,43 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
   }
 
   if (speechWorkerProcess) {
+    const oldWorker = speechWorkerProcess
     speechWorkerReplacing = true
-    try { speechWorkerProcess.stdin.write('QUIT\n') } catch {}
-    try { speechWorkerProcess.kill() } catch {}
+    safeWrite(oldWorker, 'QUIT\n')
+    try { oldWorker.kill() } catch {}
     speechWorkerProcess = null
   }
 
   currentSpeechEngine = targetEngine
   speechReady = false
   pendingSpeechStart = Boolean(autoStart)
+  pendingSpeechStop = false
   setSpeechStatus({
     engine: targetEngine,
     state: 'loading',
     fallback: targetEngine === 'windows-speech' && speechFallbackAttempted,
     detail:
-      targetEngine === 'whisper'
-        ? `Loading Whisper ${DEFAULT_WHISPER_MODEL} (first run downloads the model)…`
-        : 'Starting the built-in Windows Speech engine…',
+      targetEngine === 'groq'
+        ? `Groq ${groqConfig.model || DEFAULT_GROQ_MODEL} ready (cloud transcription).`
+        : targetEngine === 'whisper'
+        ? `Loading Whisper ${DEFAULT_WHISPER_MODEL} (first run downloads the model)...`
+        : 'Starting the built-in Windows Speech engine...',
   })
 
-  const scriptPath = getWorkerPath(isLegacySapi ? 'speech-worker.ps1' : 'whisper-worker.py')
+  const scriptPath = getWorkerPath(isGroq ? 'groq-record-worker.ps1' : isLegacySapi ? 'speech-worker.ps1' : 'whisper-worker.py')
 
   const wireWorker = (child) => {
     speechWorkerProcess = child
     speechWorkerReplacing = false
     let lineBuffer = ''
+
+    if (child.stdin) {
+      child.stdin.on('error', (err) => {
+        if (err?.code !== 'EPIPE' && err?.code !== 'ERR_STREAM_DESTROYED') {
+          log(`speech worker stdin error (${targetEngine}): ${err.message}`)
+        }
+      })
+    }
 
     child.stdout.on('data', (chunk) => {
       lineBuffer += chunk.toString('utf8')
@@ -151,24 +196,97 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
           setSpeechStatus({
             state: 'ready',
             detail:
-              targetEngine === 'whisper'
+              targetEngine === 'groq'
+                ? `Groq ${groqConfig.model || DEFAULT_GROQ_MODEL} ready (cloud transcription).`
+                : targetEngine === 'whisper'
                 ? `${DEFAULT_WHISPER_MODEL} model ready`
                 : speechFallbackAttempted
                 ? `Windows Speech ready. Neural engine unavailable: ${speechFallbackReason}`
                 : 'Windows Speech ready',
           })
-          setSpeechWorkerMode(currentVoiceMode)
-          if (pendingSpeechStart && child.stdin && !child.killed) {
+          if (targetEngine !== 'groq') setSpeechWorkerMode(currentVoiceMode)
+          if (pendingSpeechStart) {
             pendingSpeechStart = false
-            try { child.stdin.write('START\n') } catch {}
+            if (!safeWrite(child, 'START\n')) log(`failed to send START to ${targetEngine} worker`)
+          } else if (pendingSpeechStop) {
+            pendingSpeechStop = false
+            pushDictation({ state: 'off', text: '' })
           }
+          continue
+        }
+        if (line === 'SAVED' && targetEngine === 'groq') {
+          isSpeechListening = false
+          const wavPath = groqRecordPath
+          let buffer = null
+          try {
+            if (wavPath && fs.existsSync(wavPath)) {
+              buffer = fs.readFileSync(wavPath)
+              fs.unlinkSync(wavPath)
+            }
+          } catch (err) {
+            log(`groq wav read error: ${err?.message || err}`)
+          }
+          if (!buffer || buffer.length < 1200) {
+            log(`groq recorder produced no usable audio (${buffer ? buffer.length : 0} bytes)`)
+            setSpeechStatus({ state: 'ready', detail: `Groq ${groqConfig.model || DEFAULT_GROQ_MODEL} ready.` })
+            pushDictation({ state: 'off', text: '' })
+            continue
+          }
+          groqPending += 1
+          log(`groq captured ${buffer.length} bytes of audio`)
+          setSpeechStatus({ state: 'loading', detail: `Groq ${groqConfig.model || DEFAULT_GROQ_MODEL} transcribing...` })
+          pushDictation({ state: 'transcribing', text: 'Transcribing with Groq...', isInterim: true })
+          ;(async () => {
+            try {
+              const cfg = await resolveGroqConfig()
+              if (!cfg.apiKey) throw new Error('Groq API key is missing. Add it in Settings > Speech & Dictation.')
+              const text = await transcribeWithGroq({
+                apiKey: cfg.apiKey,
+                buffer,
+                model: cfg.model,
+                language: cfg.language,
+                fileName: 'cuesta-dictation.wav',
+                prompt: 'Cuesta dictation. Use punctuation and capitalization. Keep names and technical terms accurate.',
+              })
+              let spoken = String(text || '').trim()
+              if (spoken && currentVoiceMode !== 'control') {
+                const cleaned = await cleanTranscriptWithGroq({ apiKey: cfg.apiKey, text: spoken })
+                if (cleaned && cleaned.trim()) spoken = cleaned.trim()
+              }
+              if (spoken) {
+                log(`groq transcript (${spoken.length} chars): ${spoken.slice(0, 120)}`)
+                pushDictation({
+                  state: 'done',
+                  text: spoken,
+                  rawText: spoken,
+                  isFinal: true,
+                  isCommand: currentVoiceMode === 'control',
+                })
+              } else {
+                log('groq transcription returned no speech')
+              }
+              setSpeechStatus({ state: 'ready', detail: `Groq ${cfg.model || DEFAULT_GROQ_MODEL} ready.` })
+              pushDictation({ state: 'off', text: '' })
+            } catch (err) {
+              const msg = err?.message || 'Groq transcription failed.'
+              log(`groq transcription error: ${msg}`)
+              setSpeechStatus({ state: 'error', detail: msg })
+              pushDictation({ state: 'error', text: msg })
+            } finally {
+              groqPending = Math.max(0, groqPending - 1)
+            }
+          })()
           continue
         }
         if (line === 'STATUS:listening') {
           speechReady = true
           isSpeechListening = true
           setSpeechStatus({ state: 'listening' })
-          pushDictation({ state: 'listening', text: 'Listening… speak now.' })
+          pushDictation({ state: 'listening', text: 'Listening... speak now.' })
+          if (pendingSpeechStop) {
+            pendingSpeechStop = false
+            safeWrite(child, 'STOP\n')
+          }
           continue
         }
         if (line === 'STATUS:off') {
@@ -235,8 +353,9 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
       if (targetEngine === 'whisper') {
         fallbackToWindowsSpeech(err.message)
       } else {
+        const label = targetEngine === 'groq' ? 'Groq recorder' : 'Windows Speech'
         setSpeechStatus({ state: 'error', detail: err.message })
-        pushDictation({ state: 'error', text: `Windows Speech failed: ${err.message}` })
+        pushDictation({ state: 'error', text: `${label} failed: ${err.message}` })
       }
     })
 
@@ -249,11 +368,29 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
       speechWorkerReplacing = false
       speechReady = false
       pendingSpeechStart = false
+      pendingSpeechStop = false
+      const wasListening = isSpeechListening
       if (isSpeechListening) {
         isSpeechListening = false
-        pushDictation({ state: 'off', text: '' })
+        if (targetEngine === 'groq' && code) {
+          pushDictation({ state: 'error', text: `Groq recorder stopped (exit ${code}).` })
+        } else {
+          pushDictation({ state: 'off', text: '' })
+        }
       }
       if (replacing) return
+      if (targetEngine === 'groq') {
+        if (!groqPending && speechStatus.state !== 'error' && speechStatus.state !== 'loading') {
+          setSpeechStatus({
+            state: code ? 'error' : 'idle',
+            detail: code
+              ? `Groq recorder stopped (exit ${code}).`
+              : `Groq ${groqConfig.model || DEFAULT_GROQ_MODEL} ready.`,
+          })
+        }
+        if (code) log(`groq recorder exited with code ${code}`)
+        return
+      }
       if (targetEngine === 'whisper' && !speechFallbackAttempted) {
         fallbackToWindowsSpeech(
           code ? `Whisper worker exited with code ${code}.` : 'Whisper worker stopped before it was ready.'
@@ -269,8 +406,13 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
     log(`speech worker process spawned (${targetEngine})`)
   }
 
-  if (isLegacySapi) {
-    const child = spawn(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true })
+  if (isLegacySapi || isGroq) {
+    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath]
+    if (isGroq) {
+      groqRecordPath = path.join(os.tmpdir(), `cuesta-groq-${Date.now()}.wav`)
+      args.push('-OutPath', groqRecordPath)
+    }
+    const child = spawn(powershell, args, { windowsHide: true })
     wireWorker(child)
     return
   }
@@ -285,9 +427,7 @@ function startSpeechWorker(provider = 'whisper', autoStart = false) {
 function setSpeechWorkerMode(mode) {
   currentVoiceMode = mode === 'control' ? 'control' : 'dictation'
   if (speechWorkerProcess && speechWorkerProcess.stdin && !speechWorkerProcess.killed) {
-    try {
-      speechWorkerProcess.stdin.write(currentVoiceMode === 'control' ? 'MODE:CONTROL\n' : 'MODE:DICTATION\n')
-    } catch {}
+    safeWrite(speechWorkerProcess, currentVoiceMode === 'control' ? 'MODE:CONTROL\n' : 'MODE:DICTATION\n')
   }
 }
 
@@ -340,15 +480,25 @@ function probePythonSpeechRuntime(force = false) {
   })
 }
 
-function toggleDictation(provider) {
+async function toggleDictation(provider) {
   const activeProvider = provider || currentSpeechEngine || 'whisper'
   if (!isWindows) return Promise.resolve({ ok: false, reason: 'Dictation is available in the Windows desktop build.' })
   if (activeProvider === 'windows-voice-typing') {
     return sendToWorker('VOICE_TYPING') || Promise.resolve({ ok: false, reason: 'Action worker offline.' })
   }
 
-  let targetEngine = activeProvider === 'windows-speech' ? 'windows-speech' : 'whisper'
-  // Once Whisper has been ruled out for this session, stay on the working fallback.
+  if (activeProvider === 'groq') {
+    const cfg = await resolveGroqConfig()
+    if (!cfg.apiKey) {
+      const reason = 'Groq API key is missing. Add it in Settings > Speech & Dictation.'
+      setSpeechStatus({ engine: 'groq', state: 'error', detail: reason, model: cfg.model, language: cfg.language, fallback: false })
+      pushDictation({ state: 'error', text: reason })
+      return { ok: false, reason }
+    }
+  }
+
+  let targetEngine = activeProvider === 'groq' ? 'groq' : activeProvider === 'windows-speech' ? 'windows-speech' : 'whisper'
+  // Once Whisper has been ruled out for this session, stay on the working fallback (but never override explicit Groq).
   if (targetEngine === 'whisper' && speechFallbackAttempted) targetEngine = 'windows-speech'
 
   if (!speechWorkerProcess || !speechWorkerProcess.stdin || speechWorkerProcess.killed || currentSpeechEngine !== targetEngine) {
@@ -363,11 +513,14 @@ function toggleDictation(provider) {
 
   try {
     if (isSpeechListening) {
-      speechWorkerProcess.stdin.write('STOP\n')
+      safeWrite(speechWorkerProcess, 'STOP\n')
       return Promise.resolve({ ok: true, state: 'off' })
     }
+    pendingSpeechStop = false
     setSpeechWorkerMode(currentVoiceMode)
-    speechWorkerProcess.stdin.write('START\n')
+    if (!safeWrite(speechWorkerProcess, 'START\n')) {
+      return Promise.resolve({ ok: false, reason: 'Speech worker input closed.' })
+    }
     return Promise.resolve({ ok: true, state: 'listening' })
   } catch (err) {
     return Promise.resolve({ ok: false, reason: err.message })
@@ -379,14 +532,21 @@ function restartSpeechEngine() {
   speechFallbackAttempted = false
   speechProbeCache = null
   const shouldStart = isSpeechListening
+  const engine = currentSpeechEngine || speechStatus.engine || 'whisper'
   if (speechWorkerProcess) {
     speechWorkerReplacing = true
-    try { speechWorkerProcess.stdin.write('QUIT\n') } catch {}
+    safeWrite(speechWorkerProcess, 'QUIT\n')
     try { speechWorkerProcess.kill() } catch {}
     speechWorkerProcess = null
   }
+  pendingSpeechStart = false
+  pendingSpeechStop = false
   currentSpeechEngine = null
-  startSpeechWorker('whisper', shouldStart)
+  if (engine === 'groq') {
+    resolveGroqConfig().then(() => startSpeechWorker('groq', shouldStart)).catch(() => startSpeechWorker('groq', shouldStart))
+  } else {
+    startSpeechWorker('whisper', shouldStart)
+  }
   return { ok: true }
 }
 
@@ -394,7 +554,18 @@ function restartSpeechEngine() {
   let holdToTalkTranscript = ''
 
   return {
-    start: (provider = 'whisper', autoStart = false) => startSpeechWorker(provider, autoStart),
+    prepare: async (provider = 'whisper') => {
+      const requested = provider === 'groq' ? 'groq' : provider === 'windows-speech' ? 'windows-speech' : 'whisper'
+      const target = requested === 'whisper' && speechFallbackAttempted ? 'windows-speech' : requested
+      if (target === 'groq') await resolveGroqConfig()
+      if (isSpeechListening || holdToTalkActive) return
+      if (speechWorkerProcess && currentSpeechEngine === target && !speechWorkerProcess.killed) return
+      startSpeechWorker(target, false)
+    },
+    start: async (provider = 'whisper', autoStart = false) => {
+      if (provider === 'groq') await resolveGroqConfig()
+      return startSpeechWorker(provider, autoStart)
+    },
     toggle: (provider) => toggleDictation(provider),
     setMode: (mode) => setSpeechWorkerMode(mode),
     restart: () => restartSpeechEngine(),
@@ -404,18 +575,32 @@ function restartSpeechEngine() {
      * Hold-to-talk: start listening immediately (Ctrl+Win held down).
      * Accumulates transcript fragments until stopHoldToTalk is called.
      */
-    startHoldToTalk: () => {
+    startHoldToTalk: async (provider) => {
       holdToTalkActive = true
       holdToTalkTranscript = ''
-      if (!isSpeechListening) {
-        if (!speechWorkerProcess || !speechWorkerProcess.stdin || speechWorkerProcess.killed) {
-          startSpeechWorker(currentSpeechEngine || 'whisper', true)
-        } else if (!speechReady) {
-          pendingSpeechStart = true
-        } else {
-          setSpeechWorkerMode(currentVoiceMode)
-          try { speechWorkerProcess.stdin.write('START\n') } catch {}
+      pendingSpeechStop = false
+      const requested = provider || currentSpeechEngine || 'whisper'
+      let target = requested === 'groq' ? 'groq' : requested === 'windows-speech' ? 'windows-speech' : 'whisper'
+      if (target === 'whisper' && speechFallbackAttempted) target = 'windows-speech'
+      if (target === 'groq') {
+        const cfg = await resolveGroqConfig()
+        if (!holdToTalkActive) return
+        if (!cfg.apiKey) {
+          holdToTalkActive = false
+          const reason = 'Groq API key is missing. Add it in Settings > Speech & Dictation.'
+          setSpeechStatus({ engine: 'groq', state: 'error', detail: reason, model: cfg.model, language: cfg.language, fallback: false })
+          pushDictation({ state: 'error', text: reason })
+          return
         }
+      }
+      if (isSpeechListening) return
+      if (!speechWorkerProcess || !speechWorkerProcess.stdin || speechWorkerProcess.killed || currentSpeechEngine !== target) {
+        startSpeechWorker(target, true)
+      } else if (!speechReady) {
+        pendingSpeechStart = true
+      } else {
+        if (target !== 'groq') setSpeechWorkerMode(currentVoiceMode)
+        safeWrite(speechWorkerProcess, 'START\n')
       }
     },
     /**
@@ -426,8 +611,12 @@ function restartSpeechEngine() {
       if (!holdToTalkActive) return
       holdToTalkActive = false
       pendingSpeechStart = false
-      if (isSpeechListening && speechWorkerProcess && speechWorkerProcess.stdin && !speechWorkerProcess.killed) {
-        try { speechWorkerProcess.stdin.write('STOP\n') } catch {}
+      if (speechWorkerProcess && speechWorkerProcess.stdin && !speechWorkerProcess.killed) {
+        if (isSpeechListening) {
+          safeWrite(speechWorkerProcess, 'STOP\n')
+        } else {
+          pendingSpeechStop = true
+        }
       } else {
         pushDictation({ state: 'off', text: '' })
       }
@@ -440,21 +629,48 @@ function restartSpeechEngine() {
     },
     getHoldTranscript: () => holdToTalkTranscript,
     status: async (force = false) => {
+      const cfg = await resolveGroqConfig()
+      const isGroq = speechStatus.engine === 'groq' || currentSpeechEngine === 'groq'
+      if (isGroq) {
+        return {
+          ...speechStatus,
+          engine: 'groq',
+          model: cfg.model || DEFAULT_GROQ_MODEL,
+          language: cfg.language || DEFAULT_WHISPER_LANGUAGE,
+          groqKeyConfigured: Boolean(cfg.apiKey),
+          python: null,
+          depsReady: true,
+          probeDetail: cfg.apiKey ? 'Groq API key configured.' : 'Groq API key missing.',
+          listening: isSpeechListening,
+        }
+      }
       const probe = await probePythonSpeechRuntime(force)
       return {
         ...speechStatus,
         model: DEFAULT_WHISPER_MODEL,
         language: DEFAULT_WHISPER_LANGUAGE,
+        groqKeyConfigured: Boolean(cfg.apiKey),
         python: probe.python,
         depsReady: probe.depsReady,
         probeDetail: probe.detail,
         listening: isSpeechListening,
       }
     },
+    setGroqConfig: (cfg = {}) => {
+      groqConfig = {
+        apiKey: String(cfg.apiKey ?? groqConfig.apiKey ?? '').trim(),
+        model: String(cfg.model || groqConfig.model || DEFAULT_GROQ_MODEL).trim() || DEFAULT_GROQ_MODEL,
+        language: String(cfg.language || groqConfig.language || DEFAULT_WHISPER_LANGUAGE).trim() || DEFAULT_WHISPER_LANGUAGE,
+      }
+      if (speechStatus.engine === 'groq') {
+        setSpeechStatus({ model: groqConfig.model, language: groqConfig.language, groqKeyConfigured: Boolean(groqConfig.apiKey) })
+      }
+    },
+    getGroqConfig: () => ({ ...groqConfig, apiKeyConfigured: Boolean(groqConfig.apiKey) }),
     shutdown: () => {
       if (!speechWorkerProcess) return
       speechWorkerReplacing = true
-      try { speechWorkerProcess.stdin.write('QUIT\n') } catch {}
+      safeWrite(speechWorkerProcess, 'QUIT\n')
       try { speechWorkerProcess.kill() } catch {}
       speechWorkerProcess = null
     },

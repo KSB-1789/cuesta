@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('cuestaDesktop', {
   runAction: (action, key, targetAppId) => ipcRenderer.invoke('cuesta:action', { action, key, targetAppId }),
   runDeviceCommand: (command) => ipcRenderer.invoke('cuesta:device-cmd', { command }),
   toggleDictation: (provider) => ipcRenderer.invoke('cuesta:dictation:toggle', { provider }),
-  setDictationMode: (mode) => ipcRenderer.send('cuesta:dictation:mode', { mode }),
+  setDictationMode: (mode, provider) => ipcRenderer.send('cuesta:dictation:mode', { mode, provider }),
   getDictationUiState: () => ipcRenderer.invoke('cuesta:dictation:ui-state'),
   getSpeechStatus: () => ipcRenderer.invoke('cuesta:speech:status'),
   restartSpeechEngine: () => ipcRenderer.invoke('cuesta:speech:restart'),
@@ -29,6 +29,10 @@ contextBridge.exposeInMainWorld('cuestaDesktop', {
   cleanTranscriptWithAi: (text, model) => ipcRenderer.invoke('cuesta:ollama:clean-text', { text, model }),
   parseControlIntentWithAi: (phrase, model, appNames) =>
     ipcRenderer.invoke('cuesta:ollama:parse-intent', { phrase, model, appNames }),
+  getGroqConfig: () => ipcRenderer.invoke('cuesta:groq:get-config'),
+  setGroqApiKey: (apiKey, model, language) => ipcRenderer.invoke('cuesta:groq:set-key', { apiKey, model, language }),
+  clearGroqApiKey: () => ipcRenderer.invoke('cuesta:groq:clear-key'),
+  testGroqConnection: (apiKey) => ipcRenderer.invoke('cuesta:groq:test', { apiKey }),
   setWindowMode: (mode) => ipcRenderer.invoke('cuesta:window:mode', mode),
   onWindowModeChanged: (callback) => {
     const handler = (_event, mode) => callback(mode)

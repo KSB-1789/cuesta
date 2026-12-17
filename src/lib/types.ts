@@ -118,10 +118,12 @@ export interface Settings {
   browserSpeechFallback: boolean
   reducedMotion: boolean
   hudMode: 'studio' | 'hud'
-  speechProvider: 'whisper' | 'windows-speech' | 'windows-voice-typing' | 'browser-speech'
+  speechProvider: 'whisper' | 'groq' | 'windows-speech' | 'windows-voice-typing' | 'browser-speech'
   voiceMode: VoiceMode
   ollamaEnabled: boolean
   ollamaModel: string
+  groqModel: string
+  groqLanguage: string
   headPointer: HeadPointerConfig
   gesturesPaused: boolean
   fingerSnapEnabled: boolean

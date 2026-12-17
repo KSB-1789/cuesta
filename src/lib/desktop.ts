@@ -26,7 +26,7 @@ export interface DesktopDictationEvent {
 export type SpeechEngineState = 'idle' | 'loading' | 'ready' | 'listening' | 'starting' | 'error'
 
 export interface SpeechEngineStatus {
-  engine: 'whisper' | 'windows-speech' | 'windows-voice-typing'
+  engine: 'whisper' | 'groq' | 'windows-speech' | 'windows-voice-typing'
   state: SpeechEngineState
   model: string
   language?: string
@@ -36,6 +36,7 @@ export interface SpeechEngineStatus {
   python?: string | null
   depsReady?: boolean
   probeDetail?: string
+  groqKeyConfigured?: boolean
 }
 
 export interface OllamaStatus {
@@ -58,7 +59,7 @@ declare global {
       runAction: (action: DesktopAction, key?: string, targetAppId?: string) => Promise<{ ok: boolean; reason?: string; state?: string }>
       runDeviceCommand: (command: DeviceCommand) => Promise<{ ok: boolean; reason?: string }>
       toggleDictation: (provider?: string) => Promise<{ ok: boolean; reason?: string; state?: string }>
-      setDictationMode: (mode: VoiceMode) => void
+      setDictationMode: (mode: VoiceMode, provider?: string) => void
       getDictationUiState?: () => Promise<{ mode: VoiceMode | null }>
       getSpeechStatus: () => Promise<SpeechEngineStatus>
       restartSpeechEngine: () => Promise<{ ok: boolean; reason?: string }>
@@ -73,6 +74,10 @@ declare global {
       getOllamaStatus: () => Promise<OllamaStatus>
       cleanTranscriptWithAi: (text: string, model: string) => Promise<string | null>
       parseControlIntentWithAi: (phrase: string, model: string, appNames: string[]) => Promise<Record<string, any> | null>
+      getGroqConfig: () => Promise<{ configured: boolean; model: string; language: string; maskedKey?: string }>
+      setGroqApiKey: (apiKey: string, model?: string, language?: string) => Promise<{ ok: boolean; configured: boolean; maskedKey?: string; reason?: string }>
+      clearGroqApiKey: () => Promise<{ ok: boolean; configured: boolean }>
+      testGroqConnection: (apiKey?: string) => Promise<{ ok: boolean; reason?: string; detail?: string }>
       setWindowMode: (mode: 'studio' | 'hud') => Promise<{ ok: boolean; mode?: string }>
       onWindowModeChanged: (callback: (mode: 'studio' | 'hud') => void) => (() => void) | void
       syncHudState: (snapshot: HudStateSnapshot) => void

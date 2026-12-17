@@ -10,7 +10,14 @@ const SPOKEN_PUNCTUATION: Array<[RegExp, string]> = [
   [/\bcomma\b/gi, ','],
   [/\bcolon\b/gi, ':'],
   [/\bsemicolon\b/gi, ';'],
+  [/\b(open paren|open parenthesis)\b/gi, '('],
+  [/\b(close paren|close parenthesis)\b/gi, ')'],
+  [/\bhyphen\b/gi, '-'],
+  [/\bdash\b/gi, ' - '],
 ]
+
+const BACKTRACK_MARKERS =
+  /\b(?:actually|i mean|i meant|sorry|no wait|no sorry|rather|wait no|correction)\b/gi
 
 const VALID_DEVICE_COMMANDS: Set<DeviceCommand> = new Set([
   'switch-window',
@@ -33,17 +40,59 @@ const VALID_DEVICE_COMMANDS: Set<DeviceCommand> = new Set([
   'escape',
 ])
 
+function applyBacktrackCleanup(text: string): string {
+  // Voxa-style backtrack: keep the correction after markers like "actually", "I mean", "sorry".
+  let out = text
+  for (let i = 0; i < 3; i += 1) {
+    BACKTRACK_MARKERS.lastIndex = 0
+    let match: RegExpExecArray | null
+    let last: RegExpExecArray | null = null
+    while ((match = BACKTRACK_MARKERS.exec(out)) !== null) last = match
+    if (!last) break
+    const before = out.slice(0, last.index).trim()
+    const after = out.slice(last.index + last[0].length).trim()
+    if (before && after) out = after
+    else break
+  }
+  return out
+}
+
+function normalizeSpokenLists(text: string): string {
+  // Simple "one ... two ... three ..." -> numbered list.
+  const m = text.match(/\b(?:one|1)\b\s+(.+)/i)
+  if (!m) return text
+  const hasTwo = /\b(?:two|2)\b/i.test(text)
+  const hasThree = /\b(?:three|3)\b/i.test(text)
+  if (!hasTwo) return text
+  const parts = text
+    .split(/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|1|2|3|4|5|6|7|8|9|10)\b/gi)
+    .map((p) => p.replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '').trim())
+    .filter(Boolean)
+  if (parts.length < 2 || parts.length > 10) return text
+  // Avoid converting normal sentences with incidental numbers.
+  if (!hasThree && parts.length < 2) return text
+  return parts.map((p, i) => `${i + 1}. ${p}`).join('\n')
+}
+
 /**
  * Deterministic low-latency cleanup for continuous speech transcripts:
  * applies spoken punctuation, removes filler disfluencies, tightens spacing,
  * and ensures sentence-start capitalization.
  */
 export function formatDictatedTranscript(raw: string): string {
-  let text = raw.trim()
+  let text = String(raw || '').replace(/\s+/g, ' ').trim()
   if (!text) return ''
 
-  // Remove standalone hesitation fillers ("uh", "um", "er") without hurting words
-  text = text.replace(/\b(uh+|um+|erm+)\b[\s,]*/gi, ' ')
+  // Remove common hesitation/filler disfluencies.
+  text = text.replace(/\b(?:uh+|um+|erm+|hmm+|mm+)\b[\s,]*/gi, ' ')
+  text = text.replace(/\b(?:like,?|you know,?|i guess,?|sort of,?|kind of)\b\s*/gi, (m) => {
+    // Keep "kind of/sort of" only when it is likely meaningful by requiring following word? Safer to drop as filler in dictation.
+    return /^(like|you know|i guess)/i.test(m) ? ' ' : ' '
+  })
+  text = text.replace(/\b(i\s+mean|you\s+know)\b/gi, ' ')
+  text = text.replace(/\s{2,}/g, ' ').trim()
+
+  text = applyBacktrackCleanup(text)
 
   for (const [pattern, symbol] of SPOKEN_PUNCTUATION) {
     text = text.replace(pattern, symbol)
@@ -51,18 +100,30 @@ export function formatDictatedTranscript(raw: string): string {
 
   // Collapse runs of spaces/tabs while preserving explicit newlines
   text = text.replace(/[ \t]{2,}/g, ' ')
-  text = text.replace(/\s+([.,?!:;])/g, '$1')
-  text = text.replace(/([.,?!:;])([^\s\n.,?!:;])/g, '$1 $2')
+  text = text.replace(/\s+([.,?!:;\)\]])/g, '$1')
+  text = text.replace(/([\(\[])\s+/g, '$1')
+  text = text.replace(/([.,?!:;])([^\s\n.,?!:;\)\]'"0-9])/g, '$1 $2')
+  text = text.replace(/\s*-\s*/g, '-')
   text = text.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n')
   text = text.trim()
 
   if (!text) return ''
 
-  // Capitalize first letter and characters after sentence-ending punctuation
+  const listed = normalizeSpokenLists(text)
+  text = listed
+
+  // Capitalize first letter and characters after sentence-ending punctuation/newlines
   text = text.charAt(0).toUpperCase() + text.slice(1)
   text = text.replace(/([.?!\n]\s*)([a-z])/g, (_, prefix: string, ch: string) => `${prefix}${ch.toUpperCase()}`)
+  text = text.replace(/\b(i)\b/g, 'I')
+  text = text.replace(/\b(i')/g, "I'")
 
-  return text
+  // Ensure terminal punctuation for short/medium dictated statements.
+  if (!/[.?!\n]$/.test(text) && !/\n/.test(text) && text.split(/\s+/).length >= 3) {
+    text += '.'
+  }
+
+  return text.trim()
 }
 
 /**

@@ -315,7 +315,7 @@ describe('dictation service', () => {
     // 5. Worker emits STATUS:off -> formats and pastes full accumulated text
     service.syncDesktopStatus({ state: 'off', text: '' })
     await new Promise((r) => setTimeout(r, 10))
-    expect(pasteExternalText).toHaveBeenCalledWith('Hello world testing dictation ')
+    expect(pasteExternalText).toHaveBeenCalledWith('Hello world testing dictation. ')
     expect(service.isHoldToTalkActive()).toBe(false)
   })
 

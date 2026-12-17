@@ -49,6 +49,10 @@ export function SettingsPage({
   const [addError, setAddError] = useState('')
   const [speech, setSpeech] = useState<SpeechEngineStatus | null>(null)
   const [probing, setProbing] = useState(false)
+  const [groqKeyInput, setGroqKeyInput] = useState('')
+  const [groqConfigured, setGroqConfigured] = useState(false)
+  const [groqMaskedKey, setGroqMaskedKey] = useState('')
+  const [groqBusy, setGroqBusy] = useState(false)
 
   useEffect(() => {
     if (!desktopAvailable()) return
@@ -65,6 +69,14 @@ export function SettingsPage({
         .finally(() => {
           if (!cancelled) setProbing(false)
         })
+      window.cuestaDesktop
+        ?.getGroqConfig?.()
+        .then((cfg) => {
+          if (cancelled || !cfg) return
+          setGroqConfigured(Boolean(cfg.configured))
+          setGroqMaskedKey(cfg.maskedKey || '')
+        })
+        .catch(() => undefined)
     }
 
     read()
@@ -78,7 +90,9 @@ export function SettingsPage({
   }, [])
 
   const engineName =
-    speech?.engine === 'windows-speech'
+    speech?.engine === 'groq'
+      ? 'Groq Whisper (Cloud)'
+      : speech?.engine === 'windows-speech'
       ? 'Windows Speech'
       : speech?.engine === 'windows-voice-typing'
       ? 'Windows Voice Typing'
@@ -117,6 +131,53 @@ export function SettingsPage({
   async function retryWhisper() {
     await window.cuestaDesktop?.restartSpeechEngine?.()
     window.setTimeout(() => void recheckSpeech(), 600)
+  }
+
+  async function saveGroqKey() {
+    if (!groqKeyInput.trim()) {
+      onNotice('Paste your Groq API key first.')
+      return
+    }
+    setGroqBusy(true)
+    try {
+      const res = await window.cuestaDesktop?.setGroqApiKey?.(groqKeyInput.trim(), settings.groqModel, settings.groqLanguage)
+      if (res?.ok) {
+        setGroqConfigured(true)
+        setGroqMaskedKey(res.maskedKey || '')
+        setGroqKeyInput('')
+        onNotice('Groq API key saved securely on this device.')
+        void recheckSpeech()
+      } else {
+        onNotice(res?.reason || 'Could not save Groq API key.')
+      }
+    } finally {
+      setGroqBusy(false)
+    }
+  }
+
+  async function clearGroqKey() {
+    setGroqBusy(true)
+    try {
+      await window.cuestaDesktop?.clearGroqApiKey?.()
+      setGroqConfigured(false)
+      setGroqMaskedKey('')
+      setGroqKeyInput('')
+      onNotice('Groq API key removed from this device.')
+      void recheckSpeech()
+    } finally {
+      setGroqBusy(false)
+    }
+  }
+
+  async function testGroq() {
+    setGroqBusy(true)
+    try {
+      const res = await window.cuestaDesktop?.testGroqConnection?.(groqKeyInput.trim() || undefined)
+      if (res?.ok) onNotice(res.detail || 'Groq API key is valid.')
+      else onNotice(res?.reason || 'Groq connection test failed.')
+    } finally {
+      setGroqBusy(false)
+    }
   }
 
   async function handlePickExe() {
@@ -307,7 +368,8 @@ export function SettingsPage({
                 })
               }
             >
-              <option value="whisper">Whisper Neural (Offline • High Accuracy • Ctrl+Win)</option>
+              <option value="whisper">Whisper Neural (Offline • Local • Ctrl+Win)</option>
+              <option value="groq">Groq Whisper (Cloud • Fast & Accurate • Needs API key)</option>
               <option value="windows-voice-typing">Windows Voice Typing (Win+H)</option>
               {!desktopAvailable() && <option value="browser-speech">Browser Web Speech (Chrome / Edge)</option>}
             </select>
@@ -326,19 +388,61 @@ export function SettingsPage({
                   <span className={`health-value ${engineStateClass}`}>{engineStateLabel}</span>
                 </div>
                 <div className="health-row">
-                  <span className="health-key">Whisper model</span>
-                  <span className="health-value">{speech?.model || 'small.en'}</span>
+                  <span className="health-key">Model</span>
+                  <span className="health-value">{speech?.model || (settings.speechProvider === 'groq' ? settings.groqModel : 'small.en')}</span>
                 </div>
-                <div className="health-row">
-                  <span className="health-key">Python runtime</span>
-                  <span className={`health-value ${speech?.depsReady ? 'is-ok' : 'is-bad'}`}>
-                    {speech?.depsReady ? 'Installed' : 'Not detected'}
-                  </span>
-                </div>
+                {settings.speechProvider !== 'groq' && (
+                  <div className="health-row">
+                    <span className="health-key">Python runtime</span>
+                    <span className={`health-value ${speech?.depsReady ? 'is-ok' : 'is-bad'}`}>
+                      {speech?.depsReady ? 'Installed' : 'Not detected'}
+                    </span>
+                  </div>
+                )}
+                {settings.speechProvider === 'groq' && (
+                  <div className="health-row">
+                    <span className="health-key">Groq API key</span>
+                    <span className={`health-value ${groqConfigured ? 'is-ok' : 'is-bad'}`}>
+                      {groqConfigured ? (groqMaskedKey || 'Saved') : 'Missing'}
+                    </span>
+                  </div>
+                )}
 
                 {speech?.detail && <p className="health-hint">{speech.detail}</p>}
 
-                {!speech?.depsReady && (
+                {settings.speechProvider === 'groq' ? (
+                  <div className="form-stack">
+                    <p className="health-hint">
+                      Groq provides fast, accurate cloud transcription (free tier available). Your audio is sent to Groq
+                      for transcription using your API key. The key is stored locally on this device (encrypted when supported).
+                    </p>
+                    <input
+                      type="password"
+                      className="text-input font-mono"
+                      value={groqKeyInput}
+                      onChange={(e) => setGroqKeyInput(e.target.value)}
+                      placeholder={groqConfigured ? 'Enter new key to replace saved key' : 'Paste Groq API key (gsk_...)'}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <div className="row-inline">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveGroqKey()} disabled={groqBusy}>
+                        <span>{groqBusy ? 'Working...' : 'Save key'}</span>
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => void testGroq()} disabled={groqBusy}>
+                        <span>Test</span>
+                      </button>
+                      {groqConfigured && (
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void clearGroqKey()} disabled={groqBusy}>
+                          <span>Clear key</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted">
+                      Get a free key at console.groq.com. Default model: {settings.groqModel || 'whisper-large-v3-turbo'}.
+                    </p>
+                  </div>
+                ) : !speech?.depsReady && (
                   <p className="health-hint">
                     Dictation works through the built-in Windows Speech fallback. Install the neural model
                     for higher accuracy:
@@ -356,7 +460,7 @@ export function SettingsPage({
                     <RefreshCw size={12} />
                     <span>{probing ? 'Checking…' : 'Recheck setup'}</span>
                   </button>
-                  {!speech?.depsReady && (
+                  {settings.speechProvider !== 'groq' && !speech?.depsReady && (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => void retryWhisper()}>
                       <span>Retry Whisper</span>
                     </button>

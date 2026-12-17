@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, globalShortcut, ipcMain, clipboard, session, dialog, screen } = require('electron')
+const { app, BrowserWindow, Menu, globalShortcut, ipcMain, clipboard, session, dialog, screen, safeStorage } = require('electron')
 
 // Keep stderr clean from non-fatal Chromium GPU logs without altering native DWM compositing
 app.commandLine.appendSwitch('log-level', '3')
@@ -35,6 +35,7 @@ let chordProcess = null
 let actionWorkerProcess = null
 let currentHudMode = 'studio'
 let currentDictationMode = 'dictation'
+let currentDictationProvider = 'whisper'
 // Set only while a Win+Alt hold is in flight; forces Device Control parsing so a
 // phrase like "open calculator" executes instead of being typed into the field.
 let voiceModeOverride = null
@@ -347,6 +348,76 @@ function sendToWorker(command) {
 
 const { createSpeechHost } = require('./speech-host.cjs')
 const { createDictationOverlay } = require('./dictation-overlay.cjs')
+const { DEFAULT_GROQ_MODEL, maskApiKey, normalizeApiKey, testGroqConnection } = require('./groq-api.cjs')
+
+function getGroqSecretsPath() {
+  return path.join(app.getPath('userData'), 'groq-secret.json')
+}
+
+function readGroqSecret() {
+  try {
+    const raw = fs.readFileSync(getGroqSecretsPath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed?.encrypted && typeof parsed.payload === 'string' && safeStorage.isEncryptionAvailable()) {
+      const buf = Buffer.from(parsed.payload, 'base64')
+      return normalizeApiKey(safeStorage.decryptString(buf))
+    }
+    if (typeof parsed?.apiKey === 'string') return normalizeApiKey(parsed.apiKey)
+  } catch {}
+  return ''
+}
+
+function writeGroqSecret(apiKey) {
+  const key = normalizeApiKey(apiKey)
+  const file = getGroqSecretsPath()
+  if (!key) {
+    try { fs.unlinkSync(file) } catch {}
+    return ''
+  }
+  if (safeStorage.isEncryptionAvailable()) {
+    const encrypted = safeStorage.encryptString(key).toString('base64')
+    fs.writeFileSync(file, JSON.stringify({ version: 1, encrypted: true, payload: encrypted }, null, 2), 'utf8')
+  } else {
+    // Fallback: still store only in main-process userData (not renderer localStorage).
+    fs.writeFileSync(file, JSON.stringify({ version: 1, encrypted: false, apiKey: key }, null, 2), 'utf8')
+  }
+  return key
+}
+
+function readGroqPrefs() {
+  try {
+    const raw = fs.readFileSync(path.join(app.getPath('userData'), 'groq-prefs.json'), 'utf8')
+    const parsed = JSON.parse(raw)
+    return {
+      model: String(parsed?.model || DEFAULT_GROQ_MODEL),
+      language: String(parsed?.language || 'en'),
+    }
+  } catch {
+    return { model: DEFAULT_GROQ_MODEL, language: 'en' }
+  }
+}
+
+function writeGroqPrefs(prefs) {
+  const next = {
+    model: String(prefs?.model || DEFAULT_GROQ_MODEL).trim() || DEFAULT_GROQ_MODEL,
+    language: String(prefs?.language || 'en').trim() || 'en',
+  }
+  try {
+    fs.writeFileSync(path.join(app.getPath('userData'), 'groq-prefs.json'), JSON.stringify(next, null, 2), 'utf8')
+  } catch {}
+  return next
+}
+
+function getGroqConfig() {
+  const prefs = readGroqPrefs()
+  const apiKey = readGroqSecret()
+  return { ...prefs, apiKey }
+}
+
+function getGroqPublicConfig() {
+  const cfg = getGroqConfig()
+  return { configured: Boolean(cfg.apiKey), model: cfg.model, language: cfg.language, maskedKey: maskApiKey(cfg.apiKey) }
+}
 
 dictationOverlay = createDictationOverlay({
   BrowserWindow,
@@ -386,6 +457,7 @@ const speechHost = createSpeechHost({
   log,
   sendToWorker,
   onDictationStatus: handleDictationSignal,
+  getGroqConfig,
 })
 
 function toggleDictation(provider) {
@@ -422,7 +494,7 @@ function beginControlHold() {
   broadcast('cuesta:dictation:mode-override', { mode: 'control' })
   sendToWorker(`CAPTURE_TARGET:${process.pid}`)
   dictationOverlay.show()
-  speechHost.startHoldToTalk()
+  void speechHost.startHoldToTalk(currentDictationProvider)
   broadcast('cuesta:dictation:hold', { held: true, mode: 'control' })
   // Safety net: a worker that dies without emitting STATUS:off must not leave the
   // next Ctrl+Win utterance silently running as a command.
@@ -626,7 +698,7 @@ function startKeyboardHook() {
         speechHost.setMode(currentDictationMode)
         sendToWorker(`CAPTURE_TARGET:${process.pid}`)
         dictationOverlay.show()
-        speechHost.startHoldToTalk()
+        void speechHost.startHoldToTalk(currentDictationProvider)
         broadcast('cuesta:dictation:hold', { held: true })
         continue
       }
@@ -707,8 +779,19 @@ app.whenReady().then(() => {
 
   ipcMain.handle('cuesta:action', (_event, payload) => nativeAction(payload.action, payload.key, payload.targetAppId))
   ipcMain.handle('cuesta:device-cmd', (_event, payload) => runDeviceCommand(payload?.command))
-  ipcMain.handle('cuesta:dictation:toggle', (_event, payload) => toggleDictation(payload?.provider))
-  ipcMain.on('cuesta:dictation:mode', (_event, payload) => setSpeechWorkerMode(payload?.mode))
+  ipcMain.handle('cuesta:dictation:toggle', (_event, payload) => {
+    if (payload?.provider) currentDictationProvider = String(payload.provider)
+    return toggleDictation(payload?.provider || currentDictationProvider)
+  })
+  ipcMain.on('cuesta:dictation:mode', (_event, payload) => {
+    if (payload?.provider) {
+      const nextProvider = String(payload.provider)
+      const changed = nextProvider !== currentDictationProvider
+      currentDictationProvider = nextProvider
+      if (changed) void speechHost.prepare(currentDictationProvider)
+    }
+    if (payload?.mode) setSpeechWorkerMode(payload.mode)
+  })
   // The floating dictation pill is created lazily, so it can miss the Win+Alt
   // override broadcast that started the hold. It asks once on mount instead.
   ipcMain.handle('cuesta:dictation:ui-state', () => ({ mode: voiceModeOverride }))
@@ -725,6 +808,26 @@ app.whenReady().then(() => {
   ipcMain.handle('cuesta:ollama:parse-intent', (_event, payload) =>
     parseControlIntentWithAi(payload?.phrase, payload?.model, payload?.appNames)
   )
+  ipcMain.handle('cuesta:groq:get-config', () => getGroqPublicConfig())
+  ipcMain.handle('cuesta:groq:set-key', (_event, payload) => {
+    try {
+      const key = writeGroqSecret(payload?.apiKey)
+      const prefs = writeGroqPrefs({ model: payload?.model, language: payload?.language })
+      speechHost.setGroqConfig({ ...prefs, apiKey: key })
+      return { ok: true, configured: Boolean(key), maskedKey: maskApiKey(key) }
+    } catch (err) {
+      return { ok: false, configured: Boolean(readGroqSecret()), reason: err?.message || 'Could not save Groq API key.' }
+    }
+  })
+  ipcMain.handle('cuesta:groq:clear-key', () => {
+    writeGroqSecret('')
+    speechHost.setGroqConfig({ ...readGroqPrefs(), apiKey: '' })
+    return { ok: true, configured: false }
+  })
+  ipcMain.handle('cuesta:groq:test', async (_event, payload) => {
+    const key = normalizeApiKey(payload?.apiKey) || readGroqSecret()
+    return testGroqConnection({ apiKey: key })
+  })
   ipcMain.handle('cuesta:window:mode', (_event, mode) => setWindowMode(mode))
   ipcMain.handle('cuesta:cursor:click', (_event, payload) => {
     const kind = payload?.kind || 'click'
@@ -782,7 +885,7 @@ app.whenReady().then(() => {
   if (isWindows) {
     startKeyboardHook()
     startActionWorker()
-    speechHost.start()
+    void speechHost.start('whisper', false)
   }
   app.on('activate', () => mainWindow?.show())
   app.on('window-all-closed', () => {

@@ -40,7 +40,7 @@ npm install
 npm run desktop:win
 ```
 
-The portable executable is written to `dist/Cuesta-0.1.0-Windows.exe`. It can be run without VS Code and without a local web server.
+The portable executable is written to `release/Cuesta-0.1.0-Windows.exe`. It can be run without VS Code and without a local web server.
 
 For development:
 
@@ -51,7 +51,7 @@ npm run desktop:run
 
 ## Windows permissions and speech
 
-The first run needs camera permission. Dictation prefers the local neural engine (`faster-whisper`, `small.en`, int8 CPU). If Python or `faster-whisper` is missing, the host transparently falls back to the built-in Windows `System.Speech` recognizer, and the live engine is reported through `cuesta:speech:status`. Run `npm run speech:setup` to install the neural engine.
+The first run needs camera permission. Dictation supports these providers in **Settings > Speech & Dictation**: local neural `faster-whisper` (`small.en`, int8 CPU), Groq cloud `whisper-large-v3-turbo` with Voxa-style LLM cleanup using a user-supplied API key, Windows Voice Typing (Win+H), and the built-in Windows `System.Speech` recognizer as a fallback when Python or `faster-whisper` is missing. The live engine is reported through `cuesta:speech:status`. Run `npm run speech:setup` to install the neural engine. Groq keys are stored in the Electron main process under `userData` (encrypted with `safeStorage` when available) and are never persisted in renderer `localStorage`.
 
 Cuesta uses a native Windows keyboard hook because Electron’s normal global shortcut API cannot bind a modifier-only chord. The hook tracks which key-downs it swallowed and only swallows the matching key-ups, so the Win key is never left in a stuck-down state and ordinary `Win` shortcuts keep working after dictation. If neither speech engine can start, the error is surfaced in the UI with an actionable reason instead of silently pretending dictation worked.
 

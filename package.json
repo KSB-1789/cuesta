@@ -11,9 +11,7 @@
     "test": "vitest run",
     "speech:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-speech-deps.ps1",
     "desktop:run": "npm run build && electron .",
-    "desktop:win": "npm run build && electron-builder --win portable",
-    "demo:audio": "node .demo/generate-audio.mjs",
-    "demo:video": "node .demo/generate-audio.mjs && node .demo/record-demo.mjs"
+    "desktop:win": "npm run build && electron-builder --win portable"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.2",
@@ -38,7 +36,9 @@
       "desktop/keyboard-hook.ps1",
       "desktop/action-worker.ps1",
       "desktop/speech-worker.ps1",
-      "desktop/whisper-worker.py"
+      "desktop/whisper-worker.py",
+      "desktop/groq-record-worker.ps1",
+      "desktop/groq-api.cjs"
     ],
     "win": {
       "icon": "images/cuesta_logo.ico",
@@ -53,6 +53,9 @@
     },
     "portable": {
       "artifactName": "Cuesta-${version}-Windows.exe"
+    },
+    "directories": {
+      "output": "release"
     }
   },
   "devDependencies": {
@@ -60,5 +63,7 @@
     "@types/react-dom": "^19.3.0",
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0"
-  }
+  },
+  "description": "Hands-free Windows accessibility and dictation desktop app.",
+  "author": "Cuesta"
 }

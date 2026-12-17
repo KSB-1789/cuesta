@@ -7,7 +7,9 @@ const SETTINGS_KEY = 'cuesta:settings:v1'
 // forced on by the default, so installs that never opted in kept steering the
 // OS cursor even after every trained switch was deleted. Loading a version 1
 // payload now requires a fresh, explicit opt-in.
-const SETTINGS_VERSION = 2
+// Bumped when settings semantics change. Version 3 adds Groq cloud dictation prefs
+// (key itself is stored in the desktop main process, never in localStorage).
+const SETTINGS_VERSION = 3
 const FEATURE_COUNT = 55
 
 const VALID_SIGNALS: SignalKind[] = [
@@ -173,11 +175,17 @@ export function loadSettings(): Settings {
     const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as
       | (Partial<Settings> & { version?: number })
       | null
-    const legacy = (parsed?.version ?? 1) < SETTINGS_VERSION
+    const legacyPointer = (parsed?.version ?? 1) < 2
     const rawProvider = parsed?.speechProvider as string | undefined
     const speechProvider: Settings['speechProvider'] =
-      rawProvider === 'whisper' || rawProvider === 'windows-voice-typing' || rawProvider === 'windows-speech' || rawProvider === 'browser-speech'
-        ? rawProvider === 'windows-speech' ? 'whisper' : rawProvider
+      rawProvider === 'whisper' ||
+      rawProvider === 'groq' ||
+      rawProvider === 'windows-voice-typing' ||
+      rawProvider === 'windows-speech' ||
+      rawProvider === 'browser-speech'
+        ? rawProvider === 'windows-speech'
+          ? 'whisper'
+          : rawProvider
         : 'whisper'
     return {
       activeProfileId: parsed?.activeProfileId ?? null,
@@ -189,13 +197,15 @@ export function loadSettings(): Settings {
       voiceMode: parsed?.voiceMode === 'control' ? 'control' : 'dictation',
       ollamaEnabled: parsed?.ollamaEnabled ?? true,
       ollamaModel: parsed?.ollamaModel || 'qwen2.5:3b',
+      groqModel: parsed?.groqModel || 'whisper-large-v3-turbo',
+      groqLanguage: parsed?.groqLanguage || 'en',
       headPointer: {
         ...DEFAULT_HEAD_POINTER,
         ...(parsed?.headPointer ?? {}),
         // Version 1 wrote `enabled: true` from the default even when the user
         // never turned the cursor on. Ignore that inherited value once; a real
         // opt-in is written with version 2 and is honored from then on.
-        ...(legacy ? { enabled: false } : {}),
+        ...(legacyPointer ? { enabled: false } : {}),
       },
       gesturesPaused: false,
       fingerSnapEnabled: parsed?.fingerSnapEnabled ?? false,
@@ -211,6 +221,8 @@ export function loadSettings(): Settings {
       voiceMode: 'dictation',
       ollamaEnabled: true,
       ollamaModel: 'qwen2.5:3b',
+      groqModel: 'whisper-large-v3-turbo',
+      groqLanguage: 'en',
       headPointer: { ...DEFAULT_HEAD_POINTER },
       gesturesPaused: false,
       fingerSnapEnabled: false,
